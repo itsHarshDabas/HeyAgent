@@ -32,7 +32,7 @@ The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). 
 
 Then just say **"Hey Claude, what's in this folder?"**
 
-The first run downloads the speech models once (Whisper `tiny.en` + `base.en`, about 220 MB, and Kokoro, about 350 MB) into your HeyAgent folder (`%APPDATA%\HeyAgent` on Windows, `~/.config/heyagent` on Linux, `~/Library/Application Support/HeyAgent` on macOS).
+The first run downloads the speech models once (Whisper `small.en`, about 250 MB, and Kokoro, about 350 MB) into your HeyAgent folder (`%APPDATA%\HeyAgent` on Windows, `~/.config/heyagent` on Linux, `~/Library/Application Support/HeyAgent` on macOS).
 
 ## How a conversation works
 
@@ -117,8 +117,8 @@ HeyAgent has two jobs besides the agent itself: turning your voice into text (**
 | Cost | Free | Pay per use (roughly a few cents per hour of talking for speech-to-text; voices cost more) |
 | Privacy | Audio never leaves your computer | Your audio/text is sent to OpenAI or ElevenLabs |
 | Internet | Works offline (except the agent itself) | Needs a connection |
-| Setup | One-time model download (~570 MB) | API key in an environment variable |
-| Your computer | Uses some CPU/RAM while you talk (Whisper `base.en` ~300 MB RAM) | Very light |
+| Setup | One-time model download (~600 MB) | API key in an environment variable |
+| Your computer | Uses some CPU/RAM while you talk (Whisper `small.en` ~500 MB RAM) | Very light |
 | Quality and speed | Very good on a modern laptop; slower on old machines | Best quality, fast even on weak machines |
 
 **Recommendation:** stay local. Switch only if your machine struggles or you want a premium voice.
@@ -154,14 +154,16 @@ thinking_filler_after = 2.5   # say "One sec." if the agent is slow; 0 to disabl
 
 [audio]
 input_device = "Microphone (USB)"   # name or number from `heyagent devices`
-vad_threshold = 0.010               # raise if background noise wakes it up
-silence_ms = 700                    # how long a pause ends your turn
+vad_threshold = 0.008               # raise if background noise wakes it up, lower if it misses you
+silence_ms = 800                    # how long a pause ends your turn
 
 [wake]
 engine = "whisper"   # "whisper" (default) | "openwakeword" | "none" (push-to-talk only)
 
 [stt]
-model = "base.en"    # "small.en" = more accurate, "tiny.en" = lighter
+model = "small.en"   # default: accurate on a normal CPU. "base.en" = lighter, "distil-large-v3" = best on a GPU
+wake_model = "small.en"   # same model = one copy in memory
+beam_size = 5        # 1 is faster, 5 is more accurate
 
 [tts]
 backend = "kokoro"   # "kokoro" | "piper" | "system" | "openai" | "elevenlabs"
@@ -207,7 +209,7 @@ voice = "bm_george"
 
 ### Permissions and voice approvals
 
-**Claude Code** asks you by voice before it runs commands, edits or writes files, fetches web pages or uses MCP tools (`approvals = "voice"`, the default). HeyAgent does this with a Claude Code `PreToolUse` hook that it passes with `--settings`, so your own settings and hooks still apply. Harmless commands like `git status` or `ls` don't ask. If the HeyAgent daemon isn't running, the hook stays out of the way. Turn it off with `approvals = "off"` under `[general]` or per agent, and change how long it waits for your answer with `approval_timeout` (seconds, default 90; no answer counts as "no").
+**Claude Code** asks you by voice before it runs commands, edits or writes files, searches the web, fetches web pages or uses MCP tools (`approvals = "voice"`, the default). HeyAgent does this with a Claude Code `PreToolUse` hook that it passes with `--settings`, so your own settings and hooks still apply. Harmless commands like `git status` or `ls` don't ask. If the HeyAgent daemon isn't running, the hook stays out of the way. Turn it off with `approvals = "off"` under `[general]` or per agent, and change how long it waits for your answer with `approval_timeout` (seconds, default 90; no answer counts as "no"). Answer by voice, with the Y / A / N keys on the card, or by typing in the message box: "yes" or "yes always" approves, anything else says no and passes your words on to the agent.
 
 The other CLIs (Codex, Gemini, OpenCode, Cline) don't offer a way for another program to answer their permission prompts in headless mode yet, so for them HeyAgent follows their own permission settings. By default Claude Code, Codex and Gemini only do what their own settings already allow (reading, mostly). To let an agent edit files or run commands by voice, pass its usual flags in `extra_args`, for example `["--permission-mode", "acceptEdits"]` for Claude Code, `["--full-auto"]` for Codex or `["--approval-mode", "auto_edit"]` for Gemini, or `["--auto"]` for OpenCode. Only do this in folders you're happy for it to change.
 

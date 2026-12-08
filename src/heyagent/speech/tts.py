@@ -75,6 +75,62 @@ def _download(url: str, dest: Path, log=print) -> None:
     tmp.replace(dest)
 
 
+_ORT_DTYPES = {
+    "tensor(float)": np.float32, "tensor(float16)": np.float16, "tensor(double)": np.float64,
+    "tensor(int64)": np.int64, "tensor(int32)": np.int32, "tensor(int16)": np.int16, "tensor(int8)": np.int8,
+    "tensor(uint8)": np.uint8, "tensor(bool)": np.bool_,
+}
+
+
+class _TypedSession:
+    """Wraps an onnxruntime session and feeds every input in the dtype the model declares.
+
+    kokoro-onnx 0.4.7 to 0.5.0 send `speed` as int32 to models whose token input is called
+    `input_ids` (the v1.1 model files), but those models expect float, so every sentence fails with
+    "Unexpected input data type. Actual: (tensor(int32)), expected: (tensor(float))". Casting here
+    makes any kokoro-onnx version work with any Kokoro model, and keeps fractional speeds like 1.05
+    that the int32 cast would have truncated.
+    """
+
+    def __init__(self, sess: Any) -> None:
+        self._sess = sess
+        self._dtypes: dict[str, Any] = {}
+        for i in sess.get_inputs():
+            dt = _ORT_DTYPES.get(getattr(i, "type", ""))
+            if dt is not None:
+                self._dtypes[i.name] = dt
+        self.speed: float | None = None
+
+    def run(self, output_names: Any, input_feed: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        feed = {}
+        for name, value in input_feed.items():
+            want = self._dtypes.get(name)
+            arr = np.asarray(value)
+            if name == "speed" and self.speed is not None:
+                arr = np.full(arr.shape or (1,), self.speed, dtype=np.float64)
+            if want is not None and arr.dtype != want:
+                if np.issubdtype(want, np.integer) and not np.issubdtype(arr.dtype, np.integer):
+                    arr = np.rint(arr)
+                arr = arr.astype(want)
+            feed[name] = arr
+        return self._sess.run(output_names, feed, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sess, name)
+
+
+def _wrap_kokoro_session(kokoro: Any) -> _TypedSession | None:
+    sess = getattr(kokoro, "sess", None)
+    if sess is None or isinstance(sess, _TypedSession) or not hasattr(sess, "get_inputs"):
+        return sess if isinstance(sess, _TypedSession) else None
+    try:
+        wrapped = _TypedSession(sess)
+    except Exception:
+        return None
+    kokoro.sess = wrapped
+    return wrapped
+
+
 class KokoroTTS(TTS):
     name = "kokoro"
     voices = KOKORO_VOICES
@@ -87,6 +143,7 @@ class KokoroTTS(TTS):
         self.model_dir = Path(model_dir).expanduser() if model_dir else paths.data_dir() / "models" / "kokoro"
         self.log = log
         self._kokoro: Any = None
+        self._session: _TypedSession | None = None
         self._lock = threading.Lock()
 
     def ensure_files(self) -> tuple[Path, Path]:
@@ -105,6 +162,7 @@ class KokoroTTS(TTS):
                 raise RuntimeError("Kokoro is not installed: pip install 'hey-agent[local]'") from e
             model, voices = self.ensure_files()
             self._kokoro = Kokoro(str(model), str(voices))
+            self._session = _wrap_kokoro_session(self._kokoro)
         return self._kokoro
 
     def warmup(self) -> None:
@@ -113,9 +171,12 @@ class KokoroTTS(TTS):
     def synth(self, text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         voice = voice or self.default_voice
         lang = "en-gb" if voice.startswith("b") else "en-us"
+        speed = min(2.0, max(0.5, float(self.speed or 1.0)))
         with self._lock:
             k = self._load()
-            samples, sr = k.create(text, voice=voice, speed=self.speed, lang=lang)
+            if self._session is not None:
+                self._session.speed = speed
+            samples, sr = k.create(text, voice=voice, speed=speed, lang=lang)
         return np.asarray(samples, dtype=np.float32), int(sr)
 
 

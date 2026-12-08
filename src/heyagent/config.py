@@ -39,10 +39,10 @@ DEFAULTS: dict[str, Any] = {
         "sample_rate": 16000,
         "frame_ms": 30,
         # Speech detection: a frame is speech if its loudness is above both of these.
-        "vad_threshold": 0.010,  # absolute RMS floor (0..1)
+        "vad_threshold": 0.008,  # absolute RMS floor (0..1)
         "vad_ratio": 3.0,  # times the measured background noise
         "barge_in_ratio": 4.0,  # extra multiplier while HeyAgent is speaking (echo guard)
-        "silence_ms": 700,  # this much silence ends your turn
+        "silence_ms": 800,  # this much silence ends your turn
         "min_speech_ms": 250,
         "max_utterance_s": 30,
     },
@@ -58,8 +58,12 @@ DEFAULTS: dict[str, Any] = {
     },
     "stt": {
         "backend": "faster-whisper",  # "faster-whisper" (local) | "openai" (cloud)
-        "model": "base.en",
-        "wake_model": "tiny.en",
+        # small.en is far more accurate than base/tiny (names like "Claude" especially) and still
+        # runs comfortably on a CPU. Using the same model for wake words shares one copy in memory.
+        # Lighter: "base.en". Even better on a fast machine or GPU: "medium.en", "distil-large-v3".
+        "model": "small.en",
+        "wake_model": "small.en",
+        "beam_size": 5,
         "device": "cpu",
         "compute_type": "int8",
         "language": "en",
@@ -147,12 +151,30 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
     return out
 
 
+# Lines that older versions wrote into config.toml as plain defaults. If a user's file still has
+# them word for word they were never edited, so they follow the newer, better defaults instead of
+# pinning the old ones (base.en recognized "Hey Claude" poorly).
+_UNTOUCHED_OLD_DEFAULTS = {
+    ("stt", "model"): 'model = "base.en"            # "small.en" is more accurate, "tiny.en" is lighter',
+    ("audio", "vad_threshold"): "vad_threshold = 0.010",
+    ("audio", "silence_ms"): "silence_ms = 700",
+}
+
+
+def _drop_untouched_old_defaults(user: dict[str, Any], raw: str) -> None:
+    lines = {line.strip() for line in raw.splitlines()}
+    for (section, key), line in _UNTOUCHED_OLD_DEFAULTS.items():
+        if line in lines and isinstance(user.get(section), dict):
+            user[section].pop(key, None)
+
+
 def load(path: Path | None = None) -> dict[str, Any]:
     path = path or paths.config_path()
     user: dict[str, Any] = {}
     if path.exists():
-        with open(path, "rb") as f:
-            user = tomllib.load(f)
+        raw = path.read_bytes()
+        user = tomllib.loads(raw.decode("utf-8-sig"))
+        _drop_untouched_old_defaults(user, raw.decode("utf-8-sig", errors="replace"))
     cfg = deep_merge(DEFAULTS, user)
     # Choices made in the TUI (like an agent's voice) live in prefs.json and win over the file.
     cfg = deep_merge(cfg, load_prefs())
@@ -173,15 +195,15 @@ approvals = "voice"           # Claude Code asks "okay to run npm test?" and you
 [audio]
 # input_device = "Microphone (USB)"   # run `heyagent devices` to list names or numbers
 # output_device = "Speakers"
-vad_threshold = 0.010
-silence_ms = 700
+vad_threshold = 0.008   # raise if background noise wakes it up, lower if it misses you
+silence_ms = 800        # how long a pause ends your turn
 
 [wake]
 engine = "whisper"   # "whisper" (default, free, local) | "openwakeword" | "none"
 
 [stt]
 backend = "faster-whisper"   # local and free. Cloud: "openai" (needs OPENAI_API_KEY)
-model = "base.en"            # "small.en" is more accurate, "tiny.en" is lighter
+model = "small.en"           # most accurate on a normal CPU. Lighter: "base.en". GPU: "distil-large-v3"
 
 [tts]
 backend = "kokoro"   # natural local voices (free). Also: "piper", "system", "openai", "elevenlabs"

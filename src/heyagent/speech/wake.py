@@ -30,12 +30,52 @@ class WakeMatch:
     remainder: str
 
 
+_VOWELS = set("aeiouyhw")
+
+
+def phonetic(word: str) -> str:
+    """A rough sound-alike key, so "claude", "cloud", "clod" and "clawed" all become "kl_t".
+
+    Whisper mishears names in ways spelling-based fuzzy matching misses ("Klaud", "Clawed",
+    "Jemini", "Kodex"). The key folds letters that sound alike (c/k/q, d/t, soft g/j...), squashes
+    each run of vowels to "_" and drops a silent final "e". Keeping where the vowels are is what
+    stops "Colin" (k_l_n) from matching "Cline" (kl_n), or "cold" (k_lt) from matching "Claude".
+    """
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if len(w) > 3 and w.endswith("e") and w[-2] not in _VOWELS:
+        w = w[:-1]
+    if not w:
+        return ""
+    for a, b in (("ph", "f"), ("ck", "k"), ("qu", "kw"), ("x", "ks"), ("wh", "w"), ("th", "t")):
+        w = w.replace(a, b)
+    w = re.sub(r"g(?=[eiy])", "j", w)
+    fold = {"c": "k", "q": "k", "d": "t", "b": "p", "v": "f", "z": "s"}
+    out: list[str] = []
+    for i, ch in enumerate(w):
+        ch = "_" if (ch in _VOWELS and i > 0) or ch in "aeiou" else fold.get(ch, ch)
+        if out and out[-1] == ch:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _similar(a: str, b: str) -> bool:
     if a == b:
         return True
-    if len(a) < 4 or len(b) < 4:
-        return False
-    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+    # Close spelling of a longer word, same first letter: "gemeni" ~ "gemini". Short words are left to
+    # the sound key below, because one letter off is too loose there ("Kevin" ~ "Klein", "code" ~ "codex").
+    if min(len(a), len(b)) >= 6 and a[0] == b[0] and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8:
+        return True
+    # Same sounds: "klaud" ~ "claude", "jemini" ~ "gemini". Needs 3+ consonant sounds to be distinctive.
+    pb = phonetic(b)
+    return len(pb.replace("_", "")) >= 3 and phonetic(a) == pb
+
+
+def _is_greeting(tok: str, greetings: list[str]) -> bool:
+    if tok in greetings:
+        return True
+    # Short mishearings of "hey": "hay", "hei", "heh", "hee", "eh", "ey".
+    return len(tok) <= 3 and tok[0] in "he" and set(tok) <= set("heyai")
 
 
 def match_wake(
@@ -47,33 +87,52 @@ def match_wake(
 ) -> WakeMatch | None:
     """Find "<greeting> <wake word>" near the start of `text`.
 
-    Returns the agent name and whatever was said after the wake word, with original casing.
+    Tolerates the ways speech recognition mangles it: misspelt names ("Klaud", "Gemeny"), names
+    split or joined differently ("open code"/"opencode", "c line"), and the greeting glued onto the
+    name ("heyclaude"). Returns the agent name and whatever was said after the wake word, with
+    original casing.
     """
     greetings = [g.lower() for g in (greetings or ["hey", "hi", "hello", "okay", "ok", "yo"])]
-    raw_tokens = list(_WORD.finditer(text.lower().replace("’", "'")))
+    raw_tokens = list(_WORD.finditer(text.lower().replace("\u2019", "'")))
     tokens = [m.group(0) for m in raw_tokens]
     if not tokens:
         return None
-    for i, tok in enumerate(tokens[:search_words]):
+
+    def result(agent: str, end_idx: int) -> WakeMatch:
+        remainder = text[raw_tokens[end_idx].start():] if end_idx < len(raw_tokens) else ""
+        return WakeMatch(agent, remainder.strip(" ,.!?;:-"))
+
+    def greeted(i: int) -> bool:
+        return not require_greeting or any(_is_greeting(p, greetings) for p in tokens[:i])
+
+    for i in range(min(search_words, len(tokens))):
         for agent, words in wake_words.items():
             for w in words:
                 w_tokens = normalize(w)
+                if not w_tokens:
+                    continue
                 n = len(w_tokens)
-                cand = tokens[i : i + n]
-                if len(cand) != n:
-                    continue
-                if not all(_similar(c, t) for c, t in zip(cand, w_tokens)):
-                    continue
-                prev = tokens[:i]
-                if require_greeting and not any(p in greetings for p in prev):
-                    continue
-                end_idx = i + n
-                if end_idx < len(raw_tokens):
-                    remainder = text[raw_tokens[end_idx].start() :]
-                else:
-                    remainder = ""
-                remainder = remainder.strip(" ,.!?;:-")
-                return WakeMatch(agent, remainder)
+                joined = "".join(w_tokens)
+                # 1) word by word
+                cand = tokens[i: i + n]
+                if len(cand) == n and all(_similar(c, t) for c, t in zip(cand, w_tokens)) and greeted(i):
+                    return result(agent, i + n)
+                # 2) the same name split or joined differently ("open code" ~ "opencode", "c line" ~ "cline")
+                for k in range(1, n + 2):
+                    cand = tokens[i: i + k]
+                    if len(cand) != k or (k == n and n == 1):
+                        continue
+                    # Near-exact spelling only: glued words match too loosely ("Jim any" ~ "jiminy").
+                    glued = "".join(cand)
+                    close = glued == joined or (
+                        len(joined) >= 6 and difflib.SequenceMatcher(None, glued, joined).ratio() >= 0.9)
+                    if close and greeted(i):
+                        return result(agent, i + k)
+                # 3) greeting glued to the name: "heyclaude", "hiclaude"
+                tok = tokens[i]
+                for g in greetings:
+                    if len(g) > 1 and tok.startswith(g) and len(tok) > len(g) + 2 and _similar(tok[len(g):], joined):
+                        return result(agent, i + 1)
     return None
 
 

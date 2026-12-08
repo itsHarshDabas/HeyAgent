@@ -31,12 +31,12 @@ class SegmentEvent:
 class Segmenter:
     sample_rate: int = 16000
     frame_ms: int = 30
-    threshold: float = 0.010
+    threshold: float = 0.008
     ratio: float = 3.0
-    silence_ms: int = 700
+    silence_ms: int = 800
     min_speech_ms: int = 250
     max_utterance_s: float = 30.0
-    preroll_ms: int = 300
+    preroll_ms: int = 500  # keep the start of "hey", which is soft and easy to clip
     start_frames: int = 3
 
     noise: float = 0.003

@@ -23,7 +23,9 @@ SAFE_COMMAND_PREFIXES = (
     "ls", "dir", "pwd", "cat ", "head ", "tail ", "echo ", "git status", "git diff", "git log",
     "git show", "git branch", "which ", "where ", "type ", "wc ",
 )
-HOOK_MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|mcp__.*"
+# Every tool Claude Code's print mode (-p) would otherwise refuse without asking anyone. WebSearch
+# was missing, so "search the web" was silently refused and the user had no way to say yes.
+HOOK_MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__.*"
 
 
 def needs_approval(data: dict[str, Any]) -> bool:

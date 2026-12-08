@@ -420,7 +420,7 @@ class ApprovalScreen(ModalScreen[None]):
 
     def action_decide(self, decision: str) -> None:
         self.app.send({"cmd": "approval_decide", "id": self.req.get("id"), "decision": decision})  # type: ignore[attr-defined]
-        self.dismiss(None)
+        self.app.close_approval(self)  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------- app
@@ -478,6 +478,8 @@ class HeyAgentApp(App):
         self.hearing = False
         self.activity = ""
         self.approval: ApprovalScreen | None = None
+        self._last_error = ""
+        self._last_error_t = 0.0
 
     # ------------------------------------------------------------- layout
     def compose(self) -> ComposeResult:
@@ -515,6 +517,11 @@ class HeyAgentApp(App):
         threading.Thread(target=self._reader, daemon=True).start()
         self.query_one("#input", Input).focus()
         self._system_line(f"Connected. {len(self.agents)} agents ready · voice engine: {self.snapshot.get('tts', '?')}")
+        pending = self.snapshot.get("approval")
+        if pending:
+            # A permission question was already open when this window attached: show it, or the
+            # agent would sit blocked with nothing on screen to answer.
+            self._show_approval({"type": "approval", **pending})
 
     # ------------------------------------------------------------- daemon link
     def send(self, obj: dict[str, Any]) -> None:
@@ -592,11 +599,7 @@ class HeyAgentApp(App):
             self._show_approval(ev)
         elif t == "approval_result":
             if self.approval is not None and self.approval.req.get("id") == ev.get("id"):
-                try:
-                    self.approval.dismiss(None)
-                except Exception:
-                    pass
-                self.approval = None
+                self.close_approval(self.approval)
             if not replay and not ev.get("auto"):
                 verdict = {"allow": "allowed", "always": "allowed for this call", "deny": "denied",
                            "timeout": "no answer, skipped"}.get(ev.get("decision"), ev.get("decision"))
@@ -614,9 +617,14 @@ class HeyAgentApp(App):
         elif t == "ignored" and not replay:
             self.caption = f"heard “{ev.get('text', '')}”, no wake word"
         elif t == "error":
-            self._system_line(ev.get("message", ""), color="#ef4444", icon="!")
-            if not replay:
-                self.notify(ev.get("message", "")[:200], title="Something went wrong", severity="error")
+            message = ev.get("message", "")
+            now = time.monotonic()
+            repeat = message == self._last_error and now - self._last_error_t < 30
+            self._last_error, self._last_error_t = message, now
+            if not repeat:
+                self._system_line(message, color="#ef4444", icon="!")
+                if not replay:
+                    self.notify(message[:200], title="Something went wrong", severity="error")
         elif t == "log":
             self._system_line(ev.get("message", ""))
         self._render_dynamic()
@@ -753,12 +761,22 @@ class HeyAgentApp(App):
         log = self.query_one("#log", RichLog)
         log.write(Rule(Text(f" {icon} {message} ", style=color), style="#1f2533", characters="─"))
 
-    def _show_approval(self, ev: dict[str, Any]) -> None:
-        if self.approval is not None:
+    def close_approval(self, screen: ApprovalScreen) -> None:
+        """Close an approval card once. Dismissing a card that is already gone would pop whatever
+        screen is on top instead (the voice picker, or the main screen), so check first."""
+        if self.approval is screen:
+            self.approval = None
+        if self.screen is screen:
             try:
-                self.approval.dismiss(None)
+                screen.dismiss(None)
             except Exception:
                 pass
+
+    def _show_approval(self, ev: dict[str, Any]) -> None:
+        if self.approval is not None:
+            if self.approval.req.get("id") == ev.get("id"):
+                return
+            self.close_approval(self.approval)
         self.approval = ApprovalScreen(ev, self._color_of(ev.get("agent")))
         self.push_screen(self.approval)
         self.bell()

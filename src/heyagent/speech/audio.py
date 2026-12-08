@@ -180,6 +180,7 @@ class Speaker:
         self._lock = threading.Lock()
         self._sentences = SentenceBuffer()
         self.voice: str | None = None
+        self._last_error: str | None = None  # report a failure once, not once per sentence
         threading.Thread(target=self._synth_loop, daemon=True, name="tts-synth").start()
         threading.Thread(target=self._play_loop, daemon=True, name="tts-play").start()
 
@@ -236,10 +237,18 @@ class Speaker:
             try:
                 audio, sr = self.tts.synth(text, voice)
             except Exception as e:  # keep the conversation alive even if one sentence fails
-                self.on_event("error", message=f"TTS failed: {e}")
+                self._report("TTS failed", e)
                 self._done_one()
                 continue
+            self._last_error = None
             self._audio_q.put((gen, audio, sr, text))
+
+    def _report(self, what: str, e: Exception) -> None:
+        """Emit an error once; the same failure on every following sentence stays quiet."""
+        message = f"{what}: {' '.join(str(e).split())}"
+        if message != self._last_error:
+            self._last_error = message
+            self.on_event("error", message=message)
 
     def _play_loop(self) -> None:
         while True:
@@ -251,7 +260,7 @@ class Speaker:
                     # Short fade-in avoids clicks between sentences.
                     self.player.play(audio, sr)
             except Exception as e:
-                self.on_event("error", message=f"Playback failed: {e}")
+                self._report("Playback failed", e)
             finally:
                 self._done_one()
 

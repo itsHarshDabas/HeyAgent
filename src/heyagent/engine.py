@@ -94,10 +94,23 @@ class Engine:
         self.wake_words = {name: ag.wake_words for name, ag in self.agents.items()}
 
     # ---------------------------------------------------------------- helpers
+    def stt_hint(self) -> str:
+        """Prime Whisper with the agents' names: it then writes "Claude", not "cloud" or "clod"."""
+        names: list[str] = []
+        for a in self.agents.values():
+            for n in (a.label.split(" (")[0], a.wake_words[0].title() if a.wake_words else ""):
+                if n and n.lower() not in {x.lower() for x in names}:
+                    names.append(n)
+        if not names:
+            return ""
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return f"A voice call with the AI assistants {listed}."
+
     @property
     def stt(self) -> STT:
         if self._stt is None:
             self._stt = build_stt(self.cfg)
+            self._stt.hint = self.stt_hint()
         return self._stt
 
     @property
@@ -108,6 +121,7 @@ class Engine:
                 self._wake_stt = self.stt
             else:
                 self._wake_stt = build_stt(self.cfg, wake=True)
+                self._wake_stt.hint = self.stt_hint()
         return self._wake_stt
 
     def _set_state(self, state: str) -> None:
@@ -145,6 +159,7 @@ class Engine:
                 for n, a in self.agents.items()
             ],
             "voices": dict(getattr(self.tts, "voices", {}) or {}),
+            "approval": self.pending_approval(),
             "tts": self.tts.name,
         }
 
@@ -162,7 +177,11 @@ class Engine:
                 self._start_conversation(agent, greet=False)
         elif c == "text":
             text = (cmd.get("text") or "").strip()
-            if text and agent in self.agents:
+            if text and self._approvals:
+                # A typed message while a permission question is open answers that question, instead
+                # of queueing behind an agent that is blocked waiting for the answer.
+                self._typed_approval_answer(text)
+            elif text and agent in self.agents:
                 self.selected = agent
                 self._start_conversation(agent, greet=False, chime_=False)
                 self._submit(text)
@@ -213,6 +232,10 @@ class Engine:
                 self.bus.emit("snapshot", **self.snapshot())
         elif c == "say":
             self.speaker.say(cmd.get("text", ""), cmd.get("voice") or self.voice_for(agent))
+        elif c == "turn_done":
+            if not (self._turn_thread and self._turn_thread.is_alive() and self._turn_agent
+                    and self._turn_agent.name == agent):
+                self._drop_approvals(agent)
         elif c == "snapshot":
             self.bus.emit("snapshot", **self.snapshot())
         elif c == "shutdown":
@@ -243,7 +266,37 @@ class Engine:
         self.speaker.say(question, self.voice_for(agent))
         self._last_activity = time.monotonic()
 
-    def _approval_resolve(self, rid: str | None, decision: str) -> None:
+    def _typed_approval_answer(self, text: str) -> None:
+        req = self._approvals[0]
+        self.bus.emit("transcript", role="user", agent=req["agent"], text=text)
+        decision = classify_approval(text)
+        if decision:
+            self._approval_resolve(req.get("id"), decision)
+        else:
+            self._approval_resolve(req.get("id"), "deny",
+                                   message=f"The user didn't approve this. Instead they said: {text}")
+
+    def _drop_approvals(self, agent: str) -> None:
+        """Forget questions whose asker is gone (its turn ended or was cancelled)."""
+        stale = [a for a in self._approvals if a.get("agent") == agent]
+        if not stale:
+            return
+        current = self._approvals[0] if self._approvals else None
+        self._approvals = [a for a in self._approvals if a.get("agent") != agent]
+        for a in stale:
+            self.bus.emit("approval_result", id=a.get("id"), agent=agent, decision="timeout")
+        if current in stale:
+            self._next_approval()
+
+    def pending_approval(self) -> dict[str, Any] | None:
+        if not self._approvals:
+            return None
+        req = self._approvals[0]
+        label = self.agents[req["agent"]].label if req.get("agent") in self.agents else req.get("agent")
+        return {"id": req.get("id"), "agent": req.get("agent"), "label": label, "tool": req.get("tool"),
+                "summary": str(req.get("summary") or f"use {req.get('tool')}"), "detail": req.get("detail", "")}
+
+    def _approval_resolve(self, rid: str | None, decision: str, message: str | None = None) -> None:
         if not self._approvals:
             return
         idx = next((i for i, a in enumerate(self._approvals) if a.get("id") == rid), 0 if rid is None else -1)
@@ -253,8 +306,7 @@ class Engine:
         agent = req["agent"]
         if decision == "always":
             self._always.setdefault(agent, set()).add(req.get("tool"))
-        message = None
-        if decision == "deny":
+        if decision == "deny" and not message:
             message = "The user said no. Ask them what they'd like instead."
         self.bus.emit("approval_result", id=req.get("id"), agent=agent, decision=decision, message=message)
         self.speaker.say({"allow": "Okay.", "always": "Okay, I won't ask again this call.",
@@ -340,6 +392,7 @@ class Engine:
         finally:
             got_text.set()
             self._turn_agent = None
+            self.command({"cmd": "turn_done", "agent": agent.name})
             self._last_activity = time.monotonic()
             self.bus.emit("snapshot", **self.snapshot())
             if self._pending_text:

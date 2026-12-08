@@ -34,3 +34,63 @@ def test_end_phrases():
     assert is_end_phrase("Bye!", phrases)
     assert is_end_phrase("okay that's all", phrases)
     assert not is_end_phrase("say bye to the old config file and rewrite it", phrases)
+
+
+ALL = {
+    "claude": ["claude", "cloud", "clod", "claud", "clawed"],
+    "codex": ["codex", "codecs", "codex's", "kodak's"],
+    "gemini": ["gemini", "jiminy", "gemine", "germany"],
+    "opencode": ["open code", "opencode", "open coat"],
+    "cline": ["cline", "klein", "kline", "clyne"],
+}
+
+
+def test_common_whisper_mishearings_still_wake():
+    cases = {
+        "Hey Klaud, what's up": "claude",
+        "Hey, Clyde.": "claude",
+        "Hay Claude open the repo": "claude",
+        "Hey Claud.": "claude",
+        "heyclaude what time is it": "claude",
+        "Hey Kodex run the tests": "codex",
+        "Okay Jemini summarize this": "gemini",
+        "Hey Gemeny.": "gemini",
+        "Hey open-code fix the build": "opencode",
+        "Hey Opencoat.": "opencode",
+        "Hey C line, check the diff": "cline",
+        "Hey Kline.": "cline",
+        "Hi Claude!": "claude",
+        "Hey there Claude, quick question": "claude",
+    }
+    for text, agent in cases.items():
+        m = match_wake(text, ALL)
+        assert m is not None and m.agent == agent, (text, m)
+
+
+def test_remainder_after_split_or_glued_names():
+    assert match_wake("Hey C line, check the diff", ALL).remainder == "check the diff"
+    assert match_wake("heyclaude what time is it", ALL).remainder == "what time is it"
+
+
+def test_random_speech_does_not_wake():
+    for text in [
+        "Gay fraud", "Hey, can you pass the salt?", "What's the weather today?", "Hey look at that",
+        "Okay so the cat is outside", "I love cloud computing", "Hey man, what's up", "The line is long",
+        "Hey Jim, any news?", "Hey Kate", "Hey Clark", "Hello world",
+    ]:
+        assert match_wake(text, ALL) is None, text
+
+
+def test_phonetic_keys_group_sound_alikes():
+    from heyagent.speech.wake import phonetic
+
+    assert len({phonetic(w) for w in ["claude", "cloud", "clod", "clawed", "klaud"]}) == 1
+    assert phonetic("codex") == phonetic("kodex") == phonetic("codecs")
+    assert phonetic("gemini") == phonetic("jemini") == phonetic("jiminy")
+    assert phonetic("fraud") != phonetic("claude")
+
+
+def test_more_lookalikes_do_not_wake():
+    for text in ["Hey Colin", "Hey Kevin", "Hey code review", "Hey cloudy day", "Hey cold one", "Oh line",
+                 "Hey Kodak camera"]:
+        assert match_wake(text, ALL) is None, text
