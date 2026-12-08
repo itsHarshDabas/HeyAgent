@@ -366,3 +366,24 @@ def test_tui_survives_the_daemon_hanging_up_while_it_closes():
             client.close()
 
     asyncio.run(run())
+
+
+def test_an_old_daemon_left_running_across_an_update_is_restarted(monkeypatch):
+    from heyagent import __version__, daemon
+
+    calls = []
+    state = {"version": "0.2.0"}
+    monkeypatch.setattr(daemon, "running_version", lambda: state["version"])
+    monkeypatch.setattr(daemon, "stop_daemon", lambda timeout=10.0: calls.append("stop") or True)
+    monkeypatch.setattr(daemon, "start_background", lambda cfg=None: calls.append("start") or 42)
+    assert daemon.ensure_current(log=lambda m: None) == 42 and calls == ["stop", "start"]
+    calls.clear()
+    state["version"] = ""  # 0.2.0 and older don't report a version at all
+    daemon.ensure_current(log=lambda m: None)
+    assert calls == ["stop", "start"]
+    calls.clear()
+    state["version"] = __version__
+    assert daemon.ensure_current(log=lambda m: None) == 0 and calls == []
+    state["version"] = None  # nothing running: just start
+    daemon.ensure_current(log=lambda m: None)
+    assert calls == ["start"]

@@ -37,7 +37,9 @@ class _Handler(socketserver.StreamRequestHandler):
         if first.get("token") != srv.token:
             send({"type": "error", "message": "bad token"})
             return
-        send({"type": "hello", "pid": os.getpid(), **srv.snapshot()})
+        from heyagent import __version__
+
+        send({"type": "hello", "pid": os.getpid(), "version": __version__, **srv.snapshot()})
         for ev in list(srv.bus.history)[-80:]:
             send({**ev, "replay": True})
 

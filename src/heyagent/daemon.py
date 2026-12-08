@@ -103,6 +103,65 @@ def start_background(cfg_path: str | None = None) -> int:
     raise RuntimeError(f"HeyAgent did not come up in time; see {paths.log_path()}")
 
 
+def running_version() -> str | None:
+    """Version of the daemon that is running now ("" for one too old to say, None if none runs)."""
+    from heyagent.control import ControlClient
+
+    try:
+        c = ControlClient(timeout=1.0)
+    except (OSError, ValueError, ConnectionError, json.JSONDecodeError):
+        return None
+    c.close()
+    return str(c.hello.get("version") or "")
+
+
+def stop_daemon(timeout: float = 10.0) -> bool:
+    """Ask the background daemon to quit; end its process if it doesn't. True once it's gone."""
+    from heyagent.control import ControlClient
+
+    info = control_info() or {}
+    try:
+        c = ControlClient(timeout=1.0)
+        c.send({"cmd": "shutdown"})
+        c.close()
+    except (OSError, ValueError, ConnectionError, json.JSONDecodeError):
+        pass
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if not daemon_running():
+            return True
+        time.sleep(0.1)
+    pid = info.get("pid")
+    if pid and pid != os.getpid():
+        try:
+            os.kill(int(pid), signal.SIGTERM)  # TerminateProcess on Windows
+        except OSError:
+            pass
+        for _ in range(30):
+            if not daemon_running():
+                return True
+            time.sleep(0.1)
+    return not daemon_running()
+
+
+def ensure_current(cfg_path: str | None = None, log=print) -> int:
+    """Start the daemon, or restart it if it is from another HeyAgent version.
+
+    The daemon keeps running in the background across `pip install -U`, so without this an update
+    seems to change nothing: the TUI attaches to the old process, still running the old code.
+    """
+    from heyagent import __version__
+
+    version = running_version()
+    if version == __version__:
+        return 0
+    if version is not None:
+        log(f"Restarting HeyAgent {version or '(older version)'} as {__version__} to finish the update...")
+        if not stop_daemon():
+            raise RuntimeError("The old HeyAgent is still running. Close it with `heyagent stop` and try again.")
+    return start_background(cfg_path)
+
+
 def control_info() -> dict[str, Any] | None:
     try:
         return json.loads(paths.control_path().read_text(encoding="utf-8"))

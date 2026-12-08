@@ -865,14 +865,16 @@ class HeyAgentApp(App):
 
 
 def run_tui(cfg_path: str | None = None, start: bool = True) -> int:
-    if not daemon_running():
-        if not start:
-            print("HeyAgent is not running. Start it with `heyagent start`.")
-            return 1
-        from heyagent.daemon import start_background
+    if not daemon_running() and not start:
+        print("HeyAgent is not running. Start it with `heyagent start`.")
+        return 1
+    if start:
+        from heyagent.daemon import ensure_current, running_version
 
-        print("Starting HeyAgent in the background...")
-        start_background(cfg_path)
+        if running_version() is None:
+            print("Starting HeyAgent in the background...")
+        # Also replaces a daemon left running from before an update, which would still run old code.
+        ensure_current(cfg_path)
     client = ControlClient()
     try:
         HeyAgentApp(client).run()

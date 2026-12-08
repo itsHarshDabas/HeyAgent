@@ -34,13 +34,12 @@ def cmd_run(args) -> int:
 
 
 def cmd_start(args) -> int:
-    from heyagent.control import daemon_running
-    from heyagent.daemon import start_background
+    from heyagent.daemon import ensure_current, running_version
 
-    if daemon_running():
+    if running_version() == __version__:
         print("HeyAgent is already running.")
         return 0
-    pid = start_background(args.config)
+    pid = ensure_current(args.config)
     print(f"HeyAgent is running in the background (pid {pid}). Say 'Hey Claude'. Logs: {paths.log_path()}")
     return 0
 
@@ -72,7 +71,10 @@ def cmd_status(args) -> int:
     c = ControlClient()
     h = c.hello
     c.close()
-    print(f"Running (pid {h.get('pid')}), state: {h.get('state')}, TTS: {h.get('tts')}")
+    print(f"Running (pid {h.get('pid')}, version {h.get('version') or 'older than 0.2.1'}), "
+          f"state: {h.get('state')}, TTS: {h.get('tts')}")
+    if h.get("version") != __version__:
+        print(f"  This is not the installed version ({__version__}). Run `heyagent stop`, then `heyagent start`.")
     for a in h.get("agents", []):
         sid = (a.get("session") or {}).get("session_id") or "-"
         ok = "ok" if a.get("available") else a.get("detail")
