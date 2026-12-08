@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hey-agent"
-version = "0.2.0"
+version = "0.2.1"
 description = "Voice-first 'Jarvis' for your terminal: say 'Hey Claude', 'Hey Codex' or 'Hey Gemini' and talk to your AI agents."
 readme = "README.md"
 requires-python = ">=3.10"
