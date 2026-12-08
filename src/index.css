@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0e14;
+    color: #e5e7eb;
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+}
+
+/* Subtle TUI-style thin scrollbars matching Textual's scrollbar-size-vertical: 1 */
+.tui-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.tui-scroll::-webkit-scrollbar-track {
+  background: #0f131c;
+}
+
+.tui-scroll::-webkit-scrollbar-thumb {
+  background: #1f3b5c;
+  border-radius: 3px;
+}
+
+.tui-scroll::-webkit-scrollbar-thumb:hover {
+  background: #2b5485;
+}
+
+@keyframes tui-pulse {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.tui-pulse {
+  animation: tui-pulse 1.5s ease-in-out infinite;
+}
