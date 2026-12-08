@@ -57,7 +57,6 @@ The first run downloads the speech models once (Whisper `tiny.en` + `base.en`, a
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
 | `heyagent doctor` | Check everything is installed |
-| `issues --digest` (or `heyagent issues ...`) | Fresh, unclaimed GitHub issues from the orgs and repos you follow. Read-only. See [docs/ISSUES.md](docs/ISSUES.md) |
 
 ### The TUI
 
@@ -248,8 +247,6 @@ src/heyagent/
   agents/activity.py turns tool calls into short lines like "Running npm test"
   control.py         localhost JSON-lines channel between daemon and TUI (token protected)
   tui.py             Textual interface
-  issues/            read-only GitHub issue fetcher: `issues` CLI, config.yaml, agent tool
-  tools/             tools the `anthropic` agent type can call (github_issues)
 ```
 
 Development:

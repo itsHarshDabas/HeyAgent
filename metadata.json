@@ -1,0 +1,7 @@
+{
+  "name": "HeyAgent",
+  "description": "Voice-first Jarvis for your terminal: say Hey Claude, Hey Codex, Hey Gemini, Hey OpenCode, or Hey Cline and talk to your coding agents.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
