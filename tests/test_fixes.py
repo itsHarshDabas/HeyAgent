@@ -345,3 +345,24 @@ def test_faster_whisper_gets_the_hint_and_drops_non_speech(monkeypatch):
     s.hint = "A voice call with the AI assistants Claude."
     assert s.transcribe(np.full(8000, 0.01, np.float32)) == "Hey Claude, what's up?"
     assert seen["initial_prompt"] == s.hint and seen["beam_size"] == 5 and seen["dtype"] == np.float32
+
+
+def test_tui_survives_the_daemon_hanging_up_while_it_closes():
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_tui import FakeClient
+
+    from heyagent.tui import HeyAgentApp
+
+    async def run():
+        client = FakeClient()
+        app = HeyAgentApp(client)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            for w in list(app.query("#stage-label")):
+                await w.remove()  # what teardown does, in the order that raced on Windows
+            app._disconnected()
+            app._render_dynamic()
+            assert app.state == "offline"
+            client.close()
+
+    asyncio.run(run())

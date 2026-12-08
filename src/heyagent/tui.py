@@ -15,6 +15,7 @@ from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -544,7 +545,10 @@ class HeyAgentApp(App):
     def _disconnected(self) -> None:
         self.connected = False
         self.state = "offline"
-        self._system_line("Disconnected from the HeyAgent daemon.", color="#ef4444")
+        try:
+            self._system_line("Disconnected from the HeyAgent daemon.", color="#ef4444")
+        except NoMatches:
+            return  # the window is already closing
         self._render_all()
 
     # ------------------------------------------------------------- events
@@ -655,6 +659,12 @@ class HeyAgentApp(App):
         return self.state
 
     def _render_all(self) -> None:
+        try:
+            self._render_all_now()
+        except NoMatches:
+            pass  # the window is closing (e.g. the daemon hung up mid-teardown); nothing to draw on
+
+    def _render_all_now(self) -> None:
         focus = self.active or self.selected
         color = self._color_of(focus)
         self.query_one("#logo", Static).update(logo(color))
@@ -662,9 +672,15 @@ class HeyAgentApp(App):
         for card in self.query(AgentCard):
             card.set_live(self.state if card.agent_name == self.active else None)
         self.query_one("#input", Input).placeholder = f"Message {self._label(self.selected)}… (the reply is spoken)"
-        self._render_dynamic()
+        self._render_dynamic_now()
 
     def _render_dynamic(self) -> None:
+        try:
+            self._render_dynamic_now()
+        except NoMatches:
+            pass
+
+    def _render_dynamic_now(self) -> None:
         state = self._effective_state()
         focus = self.active or self.selected
         color = AMBER if state == "approval" else self._color_of(focus)
