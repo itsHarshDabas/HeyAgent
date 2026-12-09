@@ -1,8 +1,13 @@
 # HeyAgent
 
+[![PyPI](https://img.shields.io/pypi/v/hey-agent)](https://pypi.org/project/hey-agent/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://pypi.org/project/hey-agent/)
+[![npm](https://img.shields.io/npm/v/@itsharshdabas/hey-agent)](https://www.npmjs.com/package/@itsharshdabas/hey-agent)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/itsHarshDabas/HeyAgent/blob/main/LICENSE)
+
 **A voice-first "Jarvis" for your terminal.** Say **"Hey Claude"**, **"Hey Codex"**, **"Hey Gemini"**, **"Hey OpenCode"** or **"Hey Cline"** and have a real back-and-forth spoken conversation with your coding agents. HeyAgent hears you, sends your words to the agent's own CLI session, and speaks the reply back in a natural voice. It runs quietly in the background and has an interactive terminal UI.
 
-![HeyAgent TUI](https://raw.githubusercontent.com/itsHarshDabas/heyagent/main/docs/tui-speaking.png)
+![HeyAgent TUI](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-speaking.png)
 
 ```
  you  ──"Hey Claude, why is the build failing?"──▶  wake word ─▶ speech-to-text ─▶ claude -p --resume <session>
@@ -22,13 +27,15 @@
 You need Python 3.10+ and at least one agent CLI installed and logged in (`claude`, `codex`, `gemini`, `opencode` or `cline`).
 
 ```powershell
-pip install "hey-agent[local]"
+pip install -U "hey-agent[local]"
 heyagent init      # writes a starter config you can tweak
 heyagent doctor    # checks your mic, speakers, speech models and agent CLIs
 heyagent           # starts HeyAgent in the background and opens the TUI
 ```
 
-The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. Before the first PyPI release, install from GitHub instead: `pip install "hey-agent[local] @ git+https://github.com/itsHarshDabas/heyagent"`.
+The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. To try the latest unreleased code: `pip install -U "hey-agent[local] @ git+https://github.com/itsHarshDabas/HeyAgent"`.
+
+**Upgrading:** run the same `pip install -U "hey-agent[local]"`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
 
 Then just say **"Hey Claude, what's in this folder?"**
 
@@ -57,7 +64,7 @@ The first run downloads the speech models once (Whisper `small.en`, about 250 MB
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
 | `heyagent doctor` | Check everything is installed |
-| `issues --digest` (or `heyagent issues ...`) | Fresh, unclaimed GitHub issues from the orgs and repos you follow. Read-only. See [docs/ISSUES.md](docs/ISSUES.md) |
+| `issues --digest` (or `heyagent issues ...`) | Fresh, unclaimed GitHub issues from the orgs and repos you follow. Read-only. `issues --init-config` copies the config so you can add your own. See [docs/ISSUES.md](https://github.com/itsHarshDabas/HeyAgent/blob/main/docs/ISSUES.md) |
 
 ### The TUI
 
@@ -65,11 +72,11 @@ A live voice visualizer shows what HeyAgent is doing (sleeping, listening, heari
 
 | Thinking | Voice picker |
 |---|---|
-| ![thinking](https://raw.githubusercontent.com/itsHarshDabas/heyagent/main/docs/tui-thinking.png) | ![voices](https://raw.githubusercontent.com/itsHarshDabas/heyagent/main/docs/tui-voices.png) |
+| ![thinking](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-thinking.png) | ![voices](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-voices.png) |
 
 | Live tool activity | Voice approval |
 |---|---|
-| ![activity](https://raw.githubusercontent.com/itsHarshDabas/heyagent/main/docs/tui-activity.png) | ![approval](https://raw.githubusercontent.com/itsHarshDabas/heyagent/main/docs/tui-approval.png) |
+| ![activity](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-activity.png) | ![approval](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-approval.png) |
 
 ### TUI keys
 
@@ -267,6 +274,18 @@ pytest
 - Acoustic echo cancellation so barge-in works on laptop speakers without headphones
 - Tray icon and global push-to-talk hotkey
 - Pre-trained "hey claude / codex / gemini" openWakeWord models
+
+## Web UI (experimental)
+
+The repo also contains a browser version of the HeyAgent interface, contributed by [@HarshitBaghel420](https://github.com/HarshitBaghel420): a React front end (`src/`, `index.html`) on a small Node server (`server.ts`, `server/`) that ports HeyAgent's engine to TypeScript. It's a preview of the experience rather than a replacement for the Python app: microphone, speech models and agent CLIs are stubbed in the browser, and Claude turns use the Anthropic API when `ANTHROPIC_API_KEY` is set. It also includes a hackathon browser.
+
+```bash
+npm install
+cp .env.example .env   # optional: add ANTHROPIC_API_KEY
+npm run dev            # http://localhost:3000
+```
+
+The npm package `@itsharshdabas/hey-agent` (in `npm/`) is separate: it's only a launcher for the Python tool.
 
 ## License
 
