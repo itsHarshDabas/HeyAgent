@@ -190,7 +190,7 @@ TEMPLATE = '''# HeyAgent configuration. Everything here is optional; delete what
 default_agent = "claude"
 conversation_timeout = 12.0   # seconds HeyAgent keeps listening after a reply
 barge_in = true               # talk over the agent to interrupt it (best with headphones)
-approvals = "voice"           # Claude Code asks "okay to run npm test?" and you answer yes / no / always
+approvals = "voice"           # Claude Code asks "run npm test, yes or no?" and you answer yes / no / always
 
 [audio]
 # input_device = "Microphone (USB)"   # run `heyagent devices` to list names or numbers

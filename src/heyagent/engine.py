@@ -26,24 +26,63 @@ from heyagent.speech.tts import TTS, agent_voice, build_tts
 from heyagent.speech.vad import Segmenter, rms
 from heyagent.speech.wake import OpenWakeWordDetector, is_end_phrase, match_wake
 
-YES_WORDS = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "approve", "approved", "allow", "fine", "alright",
-             "affirmative", "please", "correct", "absolutely", "definitely", "go", "proceed", "continue", "do"}
+YES_WORDS = {"yes", "yeah", "yea", "ya", "yah", "yep", "yup", "yess", "aye", "sure", "ok", "okay", "okey", "k", "kk",
+             "approve", "approved", "allow", "allowed", "accept", "fine", "alright", "affirmative", "correct",
+             "absolutely", "definitely", "certainly", "proceed", "continue", "confirm", "confirmed", "granted",
+             "mhm", "haan", "haa", "han", "theek", "thik"}
+# Only count as a yes when they're (nearly) the whole answer: "perfect" yes, "good question, but..." no.
+SHORT_YES_WORDS = {"good", "great", "cool", "perfect", "right", "nice", "go", "please", "do"}
+_FILLER = {"that's", "thats", "that", "is", "it", "very", "so", "sounds", "just", "then", "ahead"}
+YES_PHRASES = ("go ahead", "go for it", "go on", "do it", "please do", "yes please", "sounds good", "looks good",
+               "ship it", "run it", "let's go", "lets go", "make it so", "all good", "of course", "for sure",
+               "fair enough", "uh huh", "uh-huh", "mm hmm", "mm-hmm", "why not", "no problem", "no worries",
+               "not a problem", "don't mind", "dont mind", "do not mind", "kar do", "karo")
 NO_WORDS = {"no", "nope", "nah", "don't", "dont", "stop", "cancel", "deny", "denied", "wait", "hold", "negative",
-            "never", "skip"}
+            "never", "skip", "abort", "reject", "refuse", "nahi", "mat"}
+NO_PHRASES = ("not now", "not yet", "do not", "hang on")
 ALWAYS_PHRASES = ("always", "don't ask", "dont ask", "every time", "for the rest", "stop asking")
 
 
 def classify_approval(text: str) -> str | None:
-    """'yes' / 'sure, go ahead' -> allow, 'no wait' -> deny, 'yes always' -> always, else None."""
-    low = text.lower().replace("’", "'")
-    words = [w.strip(".,!?;:\"'") for w in low.split()]
+    """'yes' / 'sure, go ahead' / 'yeah no problem' -> allow, 'no wait' -> deny, 'yes always' -> always, else None.
+
+    Friendly phrases that contain a "no" word ("no problem", "why not", "I don't mind") are taken out
+    first, so they count as a yes. Any remaining no word wins over a yes ("yes, wait" is a no): a
+    missed yes costs a second try, a wrong yes runs something the user didn't want.
+    """
+    low = " ".join(text.lower().replace("’", "'").replace("-", " ").split())
+    low = low.replace("uh huh", "uh-huh").replace("mm hmm", "mm-hmm")
+    if not low.strip(" .,!?;:"):
+        return None
     if any(p in low for p in ALWAYS_PHRASES) and not low.startswith(("no", "nope", "nah")):
         return "always"
-    if any(w in NO_WORDS for w in words):
+    plain = " " + " ".join(w.strip(".,!?;:\"'") for w in low.split()) + " "
+    said_yes_phrase = False
+    for p in YES_PHRASES:
+        if f" {p} " in plain:
+            said_yes_phrase = True
+            plain = plain.replace(f" {p} ", " ")
+    words = plain.split()
+    if any(f" {p} " in f" {' '.join(words)} " for p in NO_PHRASES) or any(w in NO_WORDS for w in words):
         return "deny"
-    if any(w in YES_WORDS for w in words):
+    if said_yes_phrase or any(w in YES_WORDS for w in words):
+        return "allow"
+    if words and any(w in SHORT_YES_WORDS for w in words) and all(w in SHORT_YES_WORDS | _FILLER for w in words):
         return "allow"
     return None
+
+
+def _echo_of(heard: str, said: str) -> bool:
+    """True when `heard` is just our own words picked up by the mic (speakers, no headphones)."""
+    h = [w.strip(".,!?;:\"'").lower() for w in heard.split()]
+    h = [w for w in h if w]
+    s = {w.strip(".,!?;:\"'").lower() for w in said.split()}
+    return len(h) >= 2 and all(w in s for w in h)
+
+
+APPROVAL_HINT = "Yes. No. Yeah, go ahead. Sure, do it. Nope, wait. Yes, always."
+APPROVAL_MIN_SPEECH_MS = 100  # a crisp "yes" is shorter than the normal 250 ms floor
+ECHO_HOLD_S = 0.6  # after we stop talking, the room (and the output buffer) still carries our voice
 
 
 GOODBYES = ["Talk soon.", "Okay, I'm here if you need me.", "Catch you later."]
@@ -74,6 +113,10 @@ class Engine:
         self._approvals: list[dict[str, Any]] = []  # queued approval requests, first is current
         self._always: dict[str, set[str]] = {}  # agent -> tools the user said "always" to this call
         self._level_t = 0.0
+        self._min_speech_ms = int(cfg["audio"]["min_speech_ms"])
+        self._spoke_at = 0.0  # last time our own voice was playing (echo guard)
+        self._seg_over_us = False  # the current utterance started while we were (just) talking
+        self._approval_said = ""  # what we said while asking, to spot it echoing back
 
         a = cfg["audio"]
         self.segmenter = Segmenter(
@@ -258,7 +301,9 @@ class Engine:
         agent = req["agent"]
         label = self.agents[agent].label if agent in self.agents else agent
         summary = str(req.get("summary") or f"use {req.get('tool')}")
-        question = f"{label} wants to {as_request(summary)}. Is that okay?"
+        # No yes-word in the question itself: with speakers instead of headphones the mic can hear it.
+        question = f"{label} wants to {as_request(summary)}. Yes or no?"
+        self._approval_said = question
         self.bus.emit("approval", id=req.get("id"), agent=agent, label=label, tool=req.get("tool"),
                       summary=summary, detail=req.get("detail", ""))
         if self.active is None and agent in self.agents:
@@ -275,6 +320,34 @@ class Engine:
         else:
             self._approval_resolve(req.get("id"), "deny",
                                    message=f"The user didn't approve this. Instead they said: {text}")
+
+    def _transcribe_answer(self, audio: np.ndarray, sr: int) -> str:
+        """Transcribe a reply to an approval question, with Whisper primed for yes/no words."""
+        try:
+            return self.stt.transcribe(audio, sr, hint=APPROVAL_HINT)
+        except TypeError:  # a custom STT without the hint argument
+            return self.stt.transcribe(audio, sr)
+
+    def _voice_approval_answer(self, audio: np.ndarray, sr: int) -> None:
+        req = self._approvals[0]
+        text = self._transcribe_answer(audio, sr)
+        if not text:
+            return
+        if self._seg_over_us and _echo_of(text, self._approval_said):
+            self.bus.emit("ignored", text=text)  # our own question, heard through the speakers
+            return
+        self.bus.emit("transcript", role="user", agent=req["agent"], text=text)
+        decision = classify_approval(text)
+        if decision:
+            self._approval_resolve(req.get("id"), decision)
+            return
+        if not req.get("reprompted"):
+            # Ask again once; after that stay quiet and keep listening (Y / N still work).
+            req["reprompted"] = True
+            again = "Sorry, I didn't catch that. Yes or no? You can also press Y."
+            self._approval_said = f"{self._approval_said} {again}"
+            self.speaker.say(again, self.voice_for(req["agent"]))
+        self.bus.emit("log", message=f'Not sure if "{text}" was a yes or a no. Say yes or no, or press Y / N.')
 
     def _drop_approvals(self, agent: str) -> None:
         """Forget questions whose asker is gone (its turn ended or was cancelled)."""
@@ -309,8 +382,10 @@ class Engine:
         if decision == "deny" and not message:
             message = "The user said no. Ask them what they'd like instead."
         self.bus.emit("approval_result", id=req.get("id"), agent=agent, decision=decision, message=message)
-        self.speaker.say({"allow": "Okay.", "always": "Okay, I won't ask again this call.",
-                          "deny": "Got it, I won't."}.get(decision, "Okay."), self.voice_for(agent))
+        if decision in ("allow", "always", "deny"):
+            self._chime("deny" if decision == "deny" else "allow")
+        self.speaker.say({"allow": "Got it.", "always": "Got it, I won't ask again this call.",
+                          "deny": "Got it, I won't."}.get(decision, "Got it."), self.voice_for(agent))
         self._last_activity = time.monotonic()
         if idx == 0:
             self._next_approval()
@@ -404,15 +479,7 @@ class Engine:
         sr = self.cfg["audio"]["sample_rate"]
         w = self.cfg["wake"]
         if self._approvals:
-            text = self.stt.transcribe(audio, sr)
-            if not text:
-                return
-            self.bus.emit("transcript", role="user", agent=self._approvals[0]["agent"], text=text)
-            decision = classify_approval(text)
-            if decision:
-                self._approval_resolve(self._approvals[0].get("id"), decision)
-            else:
-                self.speaker.say("Sorry, was that a yes or a no?", self.voice_for(self._approvals[0]["agent"]))
+            self._voice_approval_answer(audio, sr)
             return
         if self.active is None:
             if w["engine"] != "whisper":
@@ -513,6 +580,11 @@ class Engine:
                 if self.muted:
                     continue
                 speaking = self.speaker.busy
+                if speaking:
+                    self._spoke_at = now
+                echo_window = speaking or now - self._spoke_at < ECHO_HOLD_S
+                # A quick "yes" is shorter than a normal request; don't throw it away as a click.
+                self.segmenter.min_speech_ms = APPROVAL_MIN_SPEECH_MS if self._approvals else self._min_speech_ms
                 if speaking and not barge_in:
                     self.segmenter.reset()
                     self._tick_state()
@@ -523,8 +595,10 @@ class Engine:
                         self._start_conversation(hit, greet=False)
                         self.segmenter.reset()
                         continue
-                ev = self.segmenter.feed(frame, boost=boost_speaking if speaking else 1.0)
+                ev = self.segmenter.feed(frame, boost=boost_speaking if speaking else 1.0,
+                                         learn_noise=not echo_window)
                 if ev and ev.kind == "start":
+                    self._seg_over_us = echo_window
                     if speaking and self.active is not None:
                         self.speaker.stop()  # barge-in: the user is talking over us
                         self.bus.emit("barge_in", agent=self.active)
