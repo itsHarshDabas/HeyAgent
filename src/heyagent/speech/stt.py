@@ -16,7 +16,8 @@ class STT:
     # Words the recognizer should expect, e.g. the agents' names. Set by the engine.
     hint: str = ""
 
-    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:
+    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, hint: str | None = None) -> str:
+        """`hint` replaces the default prompt for this one call (e.g. yes/no words at an approval)."""
         raise NotImplementedError
 
     def maybe_unload(self) -> None:
@@ -47,7 +48,8 @@ class FasterWhisperSTT(STT):
             self._model = WhisperModel(self.model_name, device=self.device, compute_type=self.compute_type)
         return self._model
 
-    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:
+    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, hint: str | None = None) -> str:
+        prompt = self.hint if hint is None else hint
         if sample_rate != 16000:
             audio = resample(audio, sample_rate, 16000)
         audio = prepare_audio(audio)
@@ -62,7 +64,7 @@ class FasterWhisperSTT(STT):
                 vad_filter=False,
                 condition_on_previous_text=False,
                 without_timestamps=True,
-                initial_prompt=self.hint or None,
+                initial_prompt=prompt or None,
             )
             kept = []
             for seg in segments:
@@ -72,7 +74,7 @@ class FasterWhisperSTT(STT):
                 kept.append(seg.text.strip())
             text = " ".join(kept).strip()
             self._last_used = time.monotonic()
-        return clean_transcript(text, self.hint)
+        return clean_transcript(text, prompt)
 
     def maybe_unload(self) -> None:
         """Free the model's RAM after a long idle; it reloads in a second or two when needed."""
@@ -94,14 +96,15 @@ class OpenAISTT(STT):
         self.model = model
         self.language = language
 
-    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:
+    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, hint: str | None = None) -> str:
+        prompt = self.hint if hint is None else hint
         buf = io.BytesIO()
         write_wav(buf, audio, sample_rate)
         kwargs: dict[str, Any] = {"model": self.model, "file": ("speech.wav", buf.getvalue(), "audio/wav")}
         if self.language:
             kwargs["language"] = self.language
-        if self.hint:
-            kwargs["prompt"] = self.hint
+        if prompt:
+            kwargs["prompt"] = prompt
         result = self.client.audio.transcriptions.create(**kwargs)
         return clean_transcript(getattr(result, "text", "") or "")
 

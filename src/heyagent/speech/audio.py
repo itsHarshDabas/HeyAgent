@@ -110,7 +110,8 @@ class Player:
 
 def chime(kind: str = "wake", sample_rate: int = 24000) -> np.ndarray:
     """Soft two-note earcons, generated on the fly (no audio files needed)."""
-    notes = {"wake": (660, 880), "sleep": (660, 440), "error": (330, 262)}.get(kind, (660, 880))
+    notes = {"wake": (660, 880), "sleep": (660, 440), "error": (330, 262),
+             "allow": (784, 1047), "deny": (523, 392)}.get(kind, (660, 880))
     parts = []
     for f in notes:
         t = np.arange(int(sample_rate * 0.09)) / sample_rate

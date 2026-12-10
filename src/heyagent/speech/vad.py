@@ -59,14 +59,20 @@ class Segmenter:
         self._pre.clear()
         self._hot = self._quiet = self._speech_frames = 0
 
-    def feed(self, frame: np.ndarray, boost: float = 1.0) -> SegmentEvent | None:
-        """Feed one frame (float32 or int16). `boost` raises the bar, e.g. while we're talking."""
+    def feed(self, frame: np.ndarray, boost: float = 1.0, learn_noise: bool = True) -> SegmentEvent | None:
+        """Feed one frame (float32 or int16). `boost` raises the bar, e.g. while we're talking.
+
+        `learn_noise=False` stops the background-noise estimate from adapting. Pass it while our own
+        voice is playing (and just after): otherwise the speaker echo is learnt as "background", the
+        bar jumps several times higher, and a quick reply right after we stop talking is ignored.
+        """
         level = rms(frame)
         speech = self.is_speech(level, boost)
         if not self.in_speech:
             if not speech:
-                # Track background noise only while nobody is talking.
-                self.noise = 0.95 * self.noise + 0.05 * level
+                # Track background noise only while nobody (us included) is talking.
+                if learn_noise and boost <= 1.0:
+                    self.noise = 0.95 * self.noise + 0.05 * level
                 self._hot = 0
                 self._pre.append(frame)
                 return None
