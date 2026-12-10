@@ -281,8 +281,30 @@ class Engine:
                 self._drop_approvals(agent)
         elif c == "snapshot":
             self.bus.emit("snapshot", **self.snapshot())
+        elif c == "audio":
+            self._remote_audio(cmd, agent)
         elif c == "shutdown":
             self._stop.set()
+
+    def _remote_audio(self, cmd: dict[str, Any], agent: str) -> None:
+        """Push-to-talk from the phone (HeyRemote): handled like speech from the PC mic, except no
+        wake word is needed, since holding the button already says who you're talking to."""
+        from heyagent.speech.remote_audio import decode
+
+        try:
+            audio = decode(str(cmd.get("data") or ""), int(self.cfg["audio"]["sample_rate"]))
+        except ValueError as e:
+            self.bus.emit("error", message=str(e))
+            return
+        if audio.size == 0:
+            return
+        if self.active is None and not self._approvals and agent in self.agents:
+            self._start_conversation(agent, greet=False, chime_=False)
+        self._last_activity = time.monotonic()
+        try:
+            self._on_utterance(audio)
+        except Exception as e:
+            self.bus.emit("error", message=f"Speech recognition failed: {e}")
 
     # ------------------------------------------------------------- approvals
     def _approval_request(self, req: dict[str, Any]) -> None:

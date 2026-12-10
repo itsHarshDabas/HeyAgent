@@ -242,6 +242,20 @@ pythonw -m heyagent start
 
 HeyAgent then starts silently at login. Open the TUI any time with `heyagent`.
 
+## Use it from your phone
+
+[HeyRemote](https://github.com/itsHarshDabas/HeyRemote) is a companion app and PC helper: boot HeyAgent from your
+phone, see the chat, type or hold to talk through the phone's mic, and answer approvals with Yes / Always / No
+buttons. Everything between the phone and the PC is end-to-end encrypted and only works with phones you paired.
+
+```bash
+pip install heyremote
+heyremote        # press p, then scan the code with the HeyRemote app
+```
+
+Phone push-to-talk audio arrives as the `audio` control command and goes through the same speech path as the PC
+mic, minus the wake word.
+
 ## How it's built
 
 ```
