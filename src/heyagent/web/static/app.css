@@ -294,17 +294,17 @@ dd { margin-top: -10px; font-size: 14px; color: var(--soft); }
 /* ------------------------------------------------------------------ small windows */
 #sheet > header .pill { flex: none; }
 #who { min-width: 3.5em; }
-@container sheet (max-width: 760px) {
+@container sheet (max-width: 700px) {
+  /* The name and "New session" above, what the agent goes by below. */
+  #sheet > header { flex-wrap: wrap; }
+  #who { flex-basis: calc(100% - 160px); }
+  #sheet > header .pill { order: 1; }
+  #sheet > header #new-session { order: 0; }
+}
+@container sheet (max-width: 440px) {
   #open-voices { width: 38px; padding: 0; justify-content: center; }
   #voice-now { display: none; }
-}
-@container sheet (max-width: 620px) {
-  #new-session { width: 38px; padding: 0; justify-content: center; }
-  #new-session span { display: none; }
-}
-@container sheet (max-width: 480px) {
-  #open-models { width: 38px; padding: 0; justify-content: center; }
-  #model-now { display: none; }
+  #model-now { max-width: 96px; }
 }
 @container stage (max-height: 640px) {
   #words { min-height: 128px; }

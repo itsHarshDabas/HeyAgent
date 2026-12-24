@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from rich.console import Group
+from rich.padding import Padding
 from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
@@ -27,6 +29,7 @@ class PermissionScreen(ModalScreen[None]):
                       padding: 1 1 0 1; border-title-style: bold; }}
     #permission-list {{ height: auto; max-height: 18; background: {PANEL}; border: none; padding: 0 1;
                        scrollbar-size-vertical: 1; scrollbar-color: {LINE}; scrollbar-background: {PANEL}; }}
+    #permission-list:focus {{ background-tint: {PANEL} 0%; }}
     #permission-list > .option-list--option-highlighted, #permission-list:focus > .option-list--option-highlighted {{
         background: {PANEL_2}; color: {TEXT}; text-style: none; }}
     #permission-list > .option-list--option-disabled {{ color: {MUTED}; }}
@@ -58,14 +61,14 @@ class PermissionScreen(ModalScreen[None]):
                                    next((i for i, m in enumerate(self.modes) if m["available"]), None))
         listing.focus()
 
-    def _line(self, m: dict[str, Any]) -> Text:
+    def _line(self, m: dict[str, Any]) -> Group:
         used = m["id"] == self.current
         color = FAINT if not m["available"] else AMBER if m["id"] == APPROVE_ALL else self.color if used else TEXT
         t = Text("● " if used else "  ", style=f"bold {self.color}")
         t.append(m["label"], style=f"bold {color}")
         if not m["available"]:
             t.append("  not possible", style=FAINT)
-        return t.append(f"\n  {m['about']}", style=MUTED)
+        return Group(t, Padding(Text(m["about"], style=MUTED), (0, 0, 0, 2)))
 
     @on(OptionList.OptionSelected, "#permission-list")
     def _picked(self, event: OptionList.OptionSelected) -> None:
