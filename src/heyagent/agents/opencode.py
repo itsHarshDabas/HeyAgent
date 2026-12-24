@@ -13,6 +13,7 @@ class OpenCodeAgent(CliAgent):
     type_name = "opencode"
     default_command = "opencode"
     chunk_joiner = ""  # text parts arrive as increments
+    waits_for_prompt = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         # No message argument: `opencode run` reads the whole prompt from stdin.

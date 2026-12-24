@@ -40,7 +40,7 @@ def test_claude_session_roundtrip(fake_cli, tmp_path):
     chunks = []
     reply = a.ask("open the readme", on_chunk=chunks.append)
     assert reply == "You said: open the readme. Anything else?"
-    assert chunks == [reply]
+    assert len(chunks) == 3 and "".join(chunks).strip() == reply
     assert store.get("claude") == "sess-123"
     a.ask("thanks")
     assert store.info("claude")["turns"] == 2
@@ -98,7 +98,7 @@ def test_cli_error_result_raises(tmp_path):
 
     script = tmp_path / "fake_err"
     script.write_text(
-        f"#!{sys.executable}\nimport json,sys\nsys.stdin.read()\n"
+        f"#!{sys.executable}\nimport json,sys\nsys.stdin.readline()\n"
         "print(json.dumps({'type':'result','is_error':True,'result':'Not logged in','session_id':'s1'}))\n"
     )
     script.chmod(0o755)

@@ -19,9 +19,11 @@ import numpy as np
 from heyagent import team
 from heyagent.agents import Agent, AgentError, TurnCancelled, build_agents
 from heyagent.agents.activity import as_request
+from heyagent.agents.base import MESSAGE_END
 from heyagent.events import EventBus
 from heyagent.sessions import SessionStore
 from heyagent.speech.audio import Microphone, Player, Speaker, chime, pick, rescan_devices
+from heyagent.speech.early import EarlyTranscript
 from heyagent.speech.stt import STT, build_stt
 from heyagent.speech.tts import TTS, agent_voice, build_tts
 from heyagent.speech.vad import Segmenter, rms
@@ -99,6 +101,8 @@ ECHO_LEARN_FRAMES = 15  # frames of our own voice before trusting the echo estim
 ECHO_MARGIN = 2.0  # talking over the agent must be this many times louder than its echo
 BARGE_IN_FRAMES = 6  # loud frames in a row (30 ms each) that count as talking over the agent
 ECHO_HOLD_S = 0.6  # after we stop talking, the room (and the output buffer) still carries our voice
+EARLY_MS = 300  # transcribing starts after this much silence, in case your turn is over
+EARLY_IDLE_MS = 480  # the same outside a call, where most speech isn't for us
 MIC_SILENT_S = 3.0  # no frames for this long means the microphone is gone
 MIC_RETRY_S = 5.0
 
@@ -154,12 +158,14 @@ class Engine:
             ratio=a["vad_ratio"], silence_ms=a["silence_ms"], min_speech_ms=a["min_speech_ms"],
             max_utterance_s=a["max_utterance_s"],
         )
+        self._early: EarlyTranscript | None = None  # of the utterance that is being spoken now
         self.mic: Microphone | None = None
         self.player = Player(a.get("output_device"))
         self.tts: TTS = build_tts(cfg, log=lambda m: self.bus.emit("log", message=m))
         self.speaker = Speaker(self.tts, self.player, on_event=self._speaker_event)
         self._stt: STT | None = None
         self._wake_stt: STT | None = None
+        self._stt_lock = threading.RLock()  # warming up and the voice loop must not each make one
         self.oww: OpenWakeWordDetector | None = None
         w = cfg["wake"]
         if w["engine"] == "openwakeword":
@@ -181,24 +187,57 @@ class Engine:
 
     @property
     def stt(self) -> STT:
-        if self._stt is None:
-            if self.cfg["stt"]["backend"] == "faster-whisper":
-                self.bus.emit("log", message=f"Loading speech recognition ({self.cfg['stt']['model']}). "
-                                             "The very first time, it is downloaded.")
-            self._stt = build_stt(self.cfg)
-            self._stt.hint = self.stt_hint()
-        return self._stt
+        with self._stt_lock:
+            if self._stt is None:
+                if self.cfg["stt"]["backend"] == "faster-whisper":
+                    self.bus.emit("log", message=f"Loading speech recognition ({self.cfg['stt']['model']}). "
+                                                 "The very first time, it is downloaded.")
+                self._stt = build_stt(self.cfg)
+                self._stt.hint = self.stt_hint()
+            return self._stt
 
     @property
     def wake_stt(self) -> STT:
-        if self._wake_stt is None:
-            s = self.cfg["stt"]
-            if s["backend"] == "faster-whisper" and s["wake_model"] == s["model"]:
-                self._wake_stt = self.stt
-            else:
-                self._wake_stt = build_stt(self.cfg, wake=True)
-                self._wake_stt.hint = self.stt_hint()
-        return self._wake_stt
+        with self._stt_lock:
+            if self._wake_stt is None:
+                s = self.cfg["stt"]
+                if s["backend"] == "faster-whisper" and s["wake_model"] == s["model"]:
+                    self._wake_stt = self.stt
+                else:
+                    self._wake_stt = build_stt(self.cfg, wake=True)
+                    self._wake_stt.hint = self.stt_hint()
+            return self._wake_stt
+
+    def _warm_up(self) -> None:
+        """Load the speech models in the background, so the first request is as fast as the next ones."""
+        steps = [lambda: self.tts.warmup()]
+        if self.cfg["wake"]["engine"] == "whisper":
+            steps.insert(0, lambda: self.wake_stt.warmup())
+        if self.cfg["stt"]["backend"] == "faster-whisper":
+            steps.insert(0, lambda: self.stt.warmup())
+        for step in steps:
+            try:
+                step()
+            except Exception as e:  # tried again, and reported as an error, when it is needed
+                self.bus.emit("log", message=f"Could not prepare the speech models yet: {' '.join(str(e).split())}")
+
+    def _reload_models(self) -> None:
+        """Speech began: if the recognizer was put away after a quiet time, get it while you talk."""
+        for stt in {s for s in (self._stt, self._wake_stt) if getattr(s, "local", False)}:
+            threading.Thread(target=self._quietly, args=(stt.warmup,), daemon=True, name="stt-reload").start()
+
+    @staticmethod
+    def _quietly(work: Callable[[], None]) -> None:
+        try:
+            work()
+        except Exception:
+            pass  # using it fails the same way, and that is reported
+
+    def _prepare(self, name: str) -> None:
+        """Get an agent's program going while you are still talking."""
+        prepare = getattr(self.agents[name], "prepare", None)
+        if prepare is not None:
+            threading.Thread(target=prepare, daemon=True, name="agent-prepare").start()
 
     def _set_state(self, state: str) -> None:
         if state != self.state:
@@ -341,6 +380,8 @@ class Engine:
                 self._drop_approvals(agent)
             self._send_queued()  # what you said comes first
             self._next_step()
+            if self._turn_agent is None and self.active in self.agents:
+                self._prepare(self.active)
         elif c == "snapshot":
             self.bus.emit("snapshot", **self.snapshot())
         elif c == "audio":
@@ -364,6 +405,7 @@ class Engine:
                 self.active is None or (cmd.get("agent") and agent != self.active)):
             self._start_conversation(agent, greet=False, chime_=False)
         self._last_activity = time.monotonic()
+        self._early = None  # that is about the PC's microphone
         try:
             self._on_utterance(audio)
         except Exception as e:
@@ -411,8 +453,17 @@ class Engine:
             self._approval_resolve(req.get("id"), "deny",
                                    message=f"The user didn't approve this. Instead they said: {text}")
 
+    def _transcribe(self, stt: STT, audio: np.ndarray, sr: int) -> str:
+        early, self._early = self._early, None
+        if early is not None and early.key == (stt, None):
+            return early.result()
+        return stt.transcribe(audio, sr)
+
     def _transcribe_answer(self, audio: np.ndarray, sr: int) -> str:
         """Transcribe a reply to an approval question, with Whisper primed for yes/no words."""
+        early, self._early = self._early, None
+        if early is not None and early.key == (self.stt, APPROVAL_HINT):
+            return early.result()
         try:
             return self.stt.transcribe(audio, sr, hint=APPROVAL_HINT)
         except TypeError:  # a custom STT without the hint argument
@@ -497,6 +548,8 @@ class Engine:
         self.selected = agent
         self.speaker.voice = self.voice_for(agent)
         self._last_activity = time.monotonic()
+        if self._turn_agent is None:
+            self._prepare(agent)
         if chime_:
             self._chime("wake")
         if greet:
@@ -726,8 +779,16 @@ class Engine:
                 self.speaker.feed(piece, voice)
             self.bus.emit("partial", agent=agent.name, text=piece)
 
-        reply = agent.ask(text, on_chunk=lambda piece: show(split.feed(piece) if split else piece),
-                          on_activity=on_activity)
+        def heard(piece: str) -> None:
+            if piece is not MESSAGE_END:
+                show(split.feed(piece) if split else piece)
+                return
+            if split:
+                show(split.end_message())
+            if not hold and not hushed():
+                self.speaker.flush(voice)  # don't keep its last sentence until the agent writes again
+
+        reply = agent.ask(text, on_chunk=heard, on_activity=on_activity)
         if split is None:
             if not hushed():
                 self.speaker.flush(voice)
@@ -781,7 +842,7 @@ class Engine:
             if len(audio) / sr > w.get("max_wake_utterance_s", 8):
                 return  # long speech without a wake word: someone else talking
             self.bus.emit("hearing")
-            heard = self.wake_stt.transcribe(audio, sr)
+            heard = self._transcribe(self.wake_stt, audio, sr)
             m = match_wake(heard, self.wake_words, w.get("greetings"))
             if not m:
                 if heard:
@@ -799,7 +860,7 @@ class Engine:
                 self._submit(rest)
             return
 
-        text = self.stt.transcribe(audio, sr)
+        text = self._transcribe(self.stt, audio, sr)
         if not text:
             return
         self._last_activity = time.monotonic()
@@ -817,6 +878,49 @@ class Engine:
             self._end_conversation()
             return
         self._submit(text)
+
+    def _transcribe_early(self) -> None:
+        """Between two frames of an utterance: start on its text in a pause, in case your turn is over."""
+        seg, idle, asking = self.segmenter, self.active is None, bool(self._approvals)
+        if not seg.in_speech or seg.quiet_ms == 0:
+            if self._early is not None:
+                self._early.dropped = True
+            self._early = None  # you talk on, so that wasn't all
+            return
+        early = self._early
+        if early is None:
+            stt = self.wake_stt if idle and not asking else self.stt
+            if not getattr(stt, "local", False) or seg.quiet_ms < (EARLY_IDLE_MS if idle else EARLY_MS):
+                return
+            if idle and not asking and self.cfg["wake"]["engine"] != "whisper":
+                return
+            audio, sr = seg.heard(), self.segmenter.sample_rate
+            longest = float(self.cfg["wake"].get("max_wake_utterance_s", 8))
+            if audio is None or (idle and not asking and len(audio) / sr > longest):
+                return
+            hint = APPROVAL_HINT if asking else None
+
+            def work() -> str:
+                return stt.transcribe(audio, sr, hint=hint) if hint else stt.transcribe(audio, sr)
+
+            early = self._early = EarlyTranscript((stt, hint), work)
+            return
+        if idle and not asking and early.text and not early.looked_at:
+            early.looked_at = True
+            m = match_wake(early.text, self.wake_words, self.cfg["wake"].get("greetings"))
+            if m:
+                self._prepare(m.agent)
+
+    def _housekeeping(self) -> None:
+        """Free what hasn't been used for a while."""
+        for name, agent in self.agents.items():
+            close_idle = getattr(agent, "close_idle", None)
+            if close_idle is not None:
+                close_idle(in_call=name == self.active)
+        if self.active is None:
+            for s in (self._stt, self._wake_stt):
+                if s:
+                    s.maybe_unload()
 
     # ------------------------------------------------------------------ loop
     def _tick_state(self) -> None:
@@ -896,10 +1000,15 @@ class Engine:
         self.bus.emit("state", state=self.state, agent=None, selected=self.selected, muted=self.muted)
         barge_in = bool(self.cfg["general"].get("barge_in", True))
         boost_speaking = float(self.cfg["audio"].get("barge_in_ratio", 4.0))
-        last_unload_check = time.monotonic()
+        last_housekeeping = time.monotonic()
+        if self.audio_enabled and self.cfg["general"].get("preload", True):
+            threading.Thread(target=self._warm_up, daemon=True, name="warm-up").start()
         try:
             while not self._stop.is_set():
                 self._run_commands()
+                if time.monotonic() - last_housekeeping > 30:
+                    last_housekeeping = time.monotonic()
+                    self._housekeeping()
                 frame = self.mic.read(0.1) if self.mic else None
                 now = time.monotonic()
                 if frame is None:
@@ -955,11 +1064,14 @@ class Engine:
                     boost = 1.0
                     self.segmenter.start_frames = 3
                 ev = self.segmenter.feed(frame, boost=boost, learn_noise=not echo_window)
+                if ev is None:
+                    self._transcribe_early()
                 if ev and ev.kind == "start":
                     self._seg_over_us = echo_window
                     if speaking and self.active is not None:
                         self._hush()  # barge-in: the user is talking over us
                         self.bus.emit("barge_in", agent=self.active)
+                    self._reload_models()
                     # Also while idle, so the bubble and TUI can show that the mic hears you.
                     self.bus.emit("user_speaking", agent=self.active)
                 elif ev and ev.kind == "end":
@@ -973,16 +1085,13 @@ class Engine:
                             self.bus.emit("error", message=f"Speech recognition failed: {e}")
                         self.bus.emit("user_quiet", transcribing=False)
                 self._tick_state()
-                if now - last_unload_check > 30:
-                    last_unload_check = now
-                    if self.active is None:
-                        for s in (self._stt, self._wake_stt):
-                            if s:
-                                s.maybe_unload()
         finally:
             turn = self._turn_agent
             if turn is not None:
                 turn.cancel()  # nobody is left to read its answer or approve what it wants to do
+            for agent in self.agents.values():
+                if hasattr(agent, "shutdown"):
+                    agent.shutdown()
             if self.mic:
                 self.mic.stop()
             self.speaker.stop()

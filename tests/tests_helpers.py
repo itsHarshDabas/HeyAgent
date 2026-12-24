@@ -35,6 +35,7 @@ def make_engine(monkeypatch, tmp_path, fake_cli):
     cfg["general"]["chimes"] = False
     cfg["general"]["thinking_filler_after"] = 0
     cfg["general"]["approvals"] = "off"
+    cfg["general"]["preload"] = False
     for kind in ("claude", "codex", "gemini", "opencode", "cline"):
         cfg["agents"][kind]["command"] = fake_cli(kind)
         cfg["agents"][kind]["workdir"] = str(tmp_path)

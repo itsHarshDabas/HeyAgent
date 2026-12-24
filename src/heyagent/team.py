@@ -76,8 +76,8 @@ class Letter:
 class Reply:
     """Splits a reply, while it streams in, into what the user gets and messages to other agents.
 
-    `whole`: every piece is a complete message (Claude Code, Codex), so a message to an agent ends where
-    the piece ends. Otherwise the pieces are bits of one text, and it runs to the end of the reply.
+    `whole`: every piece is a complete message (Codex), so a message to an agent ends where the piece
+    ends. Otherwise the pieces are bits of one text, and it runs to `end_message` or the end of the reply.
     """
 
     def __init__(self, names: Mapping[str, str], whole: bool) -> None:
@@ -111,13 +111,21 @@ class Reply:
             shown = shown[:self._maybe.search(shown).start()] if self._maybe.search(shown) else shown
         return self._give(shown)
 
-    def finish(self) -> str:
-        """The reply is complete; returns what was held back."""
+    def end_message(self) -> str:
+        """The text so far is a complete message; returns what was held back. A message to an agent
+        ends here too, so what comes next is for the user again."""
         if self.whole:
             return ""
-        shown, self._letters = self._split(self._text)
-        self._shown = [shown.strip()]
-        return self._give(shown)
+        shown, letters = self._split(self._text)
+        held = self._give(shown)
+        self._letters += letters
+        self._shown.append(shown.strip())
+        self._text, self._given = "", 0
+        return held
+
+    def finish(self) -> str:
+        """The reply is complete; returns what was held back."""
+        return self.end_message()
 
     def _give(self, shown: str) -> str:
         new = shown[self._given:]

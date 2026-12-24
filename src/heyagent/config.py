@@ -30,6 +30,10 @@ DEFAULTS: dict[str, Any] = {
         # agent's own permission settings ("off"). Voice approvals currently work with Claude Code.
         "approvals": "voice",
         "approval_timeout": 90,
+        # Load the speech models when HeyAgent starts, instead of when you first speak.
+        "preload": True,
+        # Start the agent's program before you finish talking, and keep Claude Code open during a call.
+        "keep_ready": True,
         "control_port": 47821,
     },
     "audio": {
@@ -64,6 +68,8 @@ DEFAULTS: dict[str, Any] = {
         "model": "small.en",
         "wake_model": "small.en",
         "beam_size": 5,
+        # Whisper fills up everything to 30 seconds. 20 takes a third less work with the same result.
+        "window_s": 20,
         "device": "cpu",
         "compute_type": "int8",
         "language": "en",
