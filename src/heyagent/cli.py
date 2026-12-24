@@ -188,6 +188,8 @@ def cmd_ask(args) -> int:
     except AgentError as e:
         print(f"Error: {e}")
         return 1
+    finally:
+        agents[name].shutdown()
     print(reply)
     if speaker:
         speaker.flush()

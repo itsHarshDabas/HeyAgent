@@ -162,6 +162,9 @@ _MARKDOWN = re.compile(r"(\*\*|__|`{1,3}|^#+\s*|^\s*[-*+]\s+|^\s*\d+\.\s+)", re.
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _URL = re.compile(r"https?://\S+")
 _EMPHASIS = re.compile(r"(?<![\w*])([*_])(?=\S)([^*_\n]+?)(?<=\S)\1(?![\w*])")  # *word*, _word_
+_CLAUSE_END = re.compile(r"(?<=,)\s+(?=[^\W\d])")  # not inside "December 24, 2026"
+LONG_SENTENCE = 70  # characters; the first sentence of a reply is spoken in two parts from here
+CLAUSE_MIN = 20
 CODE_ON_SCREEN = "I've put the code on screen."
 
 
@@ -178,6 +181,9 @@ def speakable(text: str) -> str:
 class SentenceBuffer:
     """Collects streamed text and releases whole sentences, so speech can start early.
 
+    A voice is made for a whole piece at a time, so nothing is heard until the first one is done. That is
+    why a long first sentence is cut at a comma, where a speaker takes a breath anyway.
+
     Code blocks are left out: read aloud line by line they are noise, and the reply is on screen.
     """
 
@@ -186,8 +192,23 @@ class SentenceBuffer:
         self.min_chars = min_chars
         self._in_code = False
         self._mentioned_code = False
+        self._first = True
 
     def push(self, text: str) -> list[str]:
+        out = self._push(text)
+        if not self._first or self._in_code:
+            return out
+        if out:
+            self._first = False
+            return [*_cut_at_clause(out[0]), *out[1:]]
+        parts = _cut_at_clause(self.buf)
+        if len(parts) == 2:
+            self._first = False
+            self.buf = parts[1]
+            return [parts[0]]
+        return out
+
+    def _push(self, text: str) -> list[str]:
         if self.buf and text and self.buf[-1] in ".!?" and not (text[0].isspace() or text[0].islower() or text[0].isdigit()):
             # Whole messages (not deltas) arrive without separators. A lower-case letter or a digit
             # continues the same word instead: "v1." + "2", "example." + "com".
@@ -231,7 +252,19 @@ class SentenceBuffer:
         rest = "" if self._in_code else self.buf.strip()
         self.buf = ""
         self._in_code = self._mentioned_code = False
-        return [rest] if rest else []
+        first, self._first = self._first, True
+        if not rest:
+            return []
+        return _cut_at_clause(rest) if first else [rest]
+
+
+def _cut_at_clause(sentence: str) -> list[str]:
+    """A long sentence in two parts, the first as short as sounds natural. A short one stays whole."""
+    if len(sentence) >= LONG_SENTENCE:
+        for m in _CLAUSE_END.finditer(sentence):
+            if m.start() >= CLAUSE_MIN and len(sentence) - m.end() >= CLAUSE_MIN:
+                return [sentence[:m.start()].strip(), sentence[m.end():]]
+    return [sentence]
 
 
 class Speaker:

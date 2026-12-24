@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import CliAgent
+from heyagent.agents.base import MESSAGE_END, CliAgent
 from heyagent.models import Model, server_url
 from heyagent.prompts import first_turn_wrapper
 
@@ -16,6 +16,7 @@ class CodexAgent(CliAgent):
     default_command = "codex"
     local_servers = ("ollama", "lmstudio")
     local_sessions_apart = True  # "Cannot change this thread's model provider on resume"
+    waits_for_prompt = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check"]
@@ -46,7 +47,7 @@ class CodexAgent(CliAgent):
         # Codex has no system-prompt flag in exec mode, so the call instructions ride on turn one.
         return text if session_id else first_turn_wrapper(text, self.prompt)
 
-    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | None:
+    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | list[str] | None:
         kind = obj.get("type")
         if kind == "thread.started" and obj.get("thread_id"):
             state["session_id"] = obj["thread_id"]
@@ -66,7 +67,7 @@ class CodexAgent(CliAgent):
         elif kind == "item.completed":
             item = obj.get("item") or {}
             if item.get("type") == "agent_message" and item.get("text"):
-                return str(item["text"]).strip()
+                return [str(item["text"]).strip(), MESSAGE_END]
         elif kind in ("turn.failed", "error"):
             err = obj.get("error") or obj.get("message")
             if isinstance(err, dict):

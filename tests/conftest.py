@@ -17,20 +17,32 @@ FAKE_ACP = Path(__file__).with_name("fake_acp.py")
 FAKE_CLI = r'''#!{python}
 import json, sys
 args = sys.argv[1:]
-prompt = sys.stdin.read()
 kind = "{kind}"
+if kind == "claude":  # like Claude Code with --input-format stream-json: one JSON message per line and turn
+    sid = args[args.index("--resume") + 1] if "--resume" in args else "sess-123"
+    for line in sys.stdin:
+        reply = "You said: " + json.loads(line)["message"]["content"].strip().splitlines()[-1] + ". Anything else?"
+        for obj in (
+            {{"type": "system", "subtype": "init"}},
+            {{"type": "assistant", "message": {{"id": "m1", "content": [
+                {{"type": "tool_use", "name": "Bash", "input": {{"command": "npm test"}}}}]}}}},
+            {{"type": "stream_event", "event": {{"type": "message_start", "message": {{"id": "m2"}}}}}},
+            *({{"type": "stream_event", "event": {{"type": "content_block_delta", "delta": {{
+                "type": "text_delta", "text": part}}}}}} for part in (reply[:9], reply[9:])),
+            {{"type": "assistant", "message": {{"id": "m2", "content": [{{"type": "text", "text": reply}}]}}}},
+            {{"type": "stream_event", "event": {{"type": "content_block_stop"}}}},
+            {{"type": "result", "subtype": "success", "result": reply, "is_error": False}},
+        ):
+            print(json.dumps({{**obj, "session_id": sid}}), flush=True)
+    sys.exit(0)
+prompt = sys.stdin.read()
 resumed = None
 for flag in ("--resume", "resume"):
     if flag in args:
         resumed = args[args.index(flag) + 1]
 sid = resumed or "sess-123"
 reply = "You said: " + prompt.strip().splitlines()[-1] + ". Anything else?"
-if kind == "claude":
-    print(json.dumps({{"type": "system", "subtype": "init", "session_id": sid}}))
-    print(json.dumps({{"type": "assistant", "session_id": sid, "message": {{"content": [{{"type": "tool_use", "name": "Bash", "input": {{"command": "npm test"}}}}]}}}}))
-    print(json.dumps({{"type": "assistant", "session_id": sid, "message": {{"content": [{{"type": "text", "text": reply}}]}}}}))
-    print(json.dumps({{"type": "result", "subtype": "success", "result": reply, "session_id": sid, "is_error": False}}))
-elif kind == "codex":
+if kind == "codex":
     if not resumed:
         print(json.dumps({{"type": "thread.started", "thread_id": sid}}))
     print(json.dumps({{"type": "item.completed", "item": {{"id": "1", "type": "reasoning", "text": "hmm"}}}}))

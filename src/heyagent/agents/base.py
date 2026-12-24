@@ -2,23 +2,35 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
 import subprocess
 import threading
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterator
 
+from heyagent.agents.process import CliProcess
 from heyagent.models import LOCAL_LABELS, Model, clean_id, local_models, split_local
-from heyagent.proc import NO_WINDOW, kill_tree
+from heyagent.proc import NO_WINDOW
 from heyagent.prompts import VOICE_CALL_PROMPT
 from heyagent.sessions import SessionStore
 
 ChunkCallback = Callable[[str], None]
 ActivityCallback = Callable[[str], None]
+
+KEEP_OPEN_S = 300  # how long a process that can take more turns stays open after a call
+
+
+class _MessageEnd(str):
+    """See MESSAGE_END."""
+
+
+# Sent to on_chunk when a message is complete (an agent often writes one before it uses a tool, and more
+# after). What is there can be spoken now. For code that doesn't care it is just a space.
+MESSAGE_END = _MessageEnd(" ")
 
 
 class AgentError(RuntimeError):
@@ -149,15 +161,30 @@ class Agent(ABC):
     def cancel(self) -> None:
         """Stop an in-flight turn if possible."""
 
+    def prepare(self) -> None:
+        """The user is about to say something: do what can be done before the words are there."""
+
+    def close_idle(self, in_call: bool) -> None:
+        """Called now and then: let go of what `prepare` or the last turn left open."""
+
+    def shutdown(self) -> None:
+        self.cancel()
+
     def check(self) -> tuple[bool, str]:
         return True, "ok"
 
 
 class CliAgent(Agent):
-    """Runs a coding-agent CLI in headless mode, one process per turn, resuming its session."""
+    """Runs a coding-agent CLI in headless mode, resuming its session.
+
+    Starting a CLI takes from a few tenths of a second to several seconds (it loads itself, its plugins
+    and its MCP servers), so that is done before it is needed where the CLI allows it.
+    """
 
     default_command = ""
     chunk_joiner = " "  # "" for CLIs that stream token deltas
+    keep_open = False  # it takes one message after another on stdin, so one process serves many turns
+    waits_for_prompt = False  # it can be started early, because it waits for the prompt on stdin
 
     def __init__(self, name: str, cfg: dict[str, Any], sessions: SessionStore) -> None:
         super().__init__(name, cfg, sessions)
@@ -165,9 +192,13 @@ class CliAgent(Agent):
         self.workdir = str(Path(os.path.expanduser(cfg.get("workdir") or "~")))
         self._extra_args = as_list(cfg.get("extra_args", []))
         self.timeout = float(cfg.get("timeout", 600))
-        self._proc: subprocess.Popen[str] | None = None
+        self.keep_ready = bool(cfg.get("keep_ready", True))
+        self._proc: CliProcess | None = None  # the one that works on a turn now
+        self._ready: CliProcess | None = None  # one that waits for the next turn
+        self._in_turn = False
         self._cancelled = threading.Event()
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()  # a turn waits for a start in progress and then uses it
 
     # Subclasses fill these in -------------------------------------------------
     @abstractmethod
@@ -178,7 +209,7 @@ class CliAgent(Agent):
         return text
 
     @abstractmethod
-    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | None:
+    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | list[str] | None:
         """Handle one JSON event. Return text to speak (if any). Store session ids in state."""
 
     model_flags: tuple[str, ...] = ("--model", "-m")
@@ -203,6 +234,18 @@ class CliAgent(Agent):
             return ""
         return done.stdout if done.returncode == 0 else ""
 
+    def turn_over(self, obj: dict[str, Any]) -> bool:
+        """With `keep_open`: whether this event is the last one of the turn."""
+        return False
+
+    def session_moved_on(self, ready: CliProcess) -> bool:
+        """Whether the session was used somewhere else since `ready` last had a turn."""
+        return False
+
+    def read_events(self, proc: CliProcess) -> Iterator[dict[str, Any]]:
+        """What it answers, for `parse_line`."""
+        return proc.events()
+
     # Shared machinery -----------------------------------------------------------
     def resolve_executable(self) -> str | None:
         return shutil.which(self.command)
@@ -219,6 +262,14 @@ class CliAgent(Agent):
     def ask(self, text: str, on_chunk: ChunkCallback | None = None,
             on_activity: ActivityCallback | None = None) -> str:
         self._cancelled.clear()
+        with self._start_lock:
+            self._in_turn = True
+        try:
+            return self._ask(text, on_chunk, on_activity)
+        finally:
+            self._in_turn = False
+
+    def _ask(self, text: str, on_chunk: ChunkCallback | None, on_activity: ActivityCallback | None) -> str:
         started = self._sessions_started
         key = self.session_key  # the model can be changed while this turn runs
         session_id = self.sessions.get(key)
@@ -236,7 +287,9 @@ class CliAgent(Agent):
             self.sessions.set(key, state["session_id"])
         if self._cancelled.is_set():
             raise TurnCancelled(f"{self.label}: stopped")
-        reply = (state["final"] or self.chunk_joiner.join(state["spoken"])).strip()
+        # The end of a message only counts as a space where the pieces are joined without one.
+        pieces = [p for p in state["spoken"] if p is not MESSAGE_END or not self.chunk_joiner]
+        reply = (state["final"] or self.chunk_joiner.join(pieces)).strip()
         if state["error"]:
             # Anything already streamed has been spoken; surface the failure too.
             raise AgentError(f"{self.label}: {state['error'][-500:]}")
@@ -248,91 +301,126 @@ class CliAgent(Agent):
     def _run(self, text: str, session_id: str | None, on_chunk: ChunkCallback | None,
              on_activity: ActivityCallback | None) -> dict[str, Any]:
         """One run of the CLI. `error` in the result is a message, or None when it went well."""
-        exe = self.resolve_executable()
-        if not exe:
-            raise AgentError(f"{self.label}: '{self.command}' is not installed or not on PATH")
-        args = [exe, *self.build_args(session_id), *self.extra_args]
-        stdin_text = self.build_input(text, session_id)
-        env = {**os.environ, "HEYAGENT_AGENT": self.name, **self.extra_env()}
-        try:
-            proc = subprocess.Popen(
-                args,
-                env=env,
-                cwd=self.workdir if os.path.isdir(self.workdir) else None,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=NO_WINDOW,
-                start_new_session=True,  # its own process group, so kill_tree reaches its children
-            )
-        except OSError as e:
-            raise AgentError(f"{self.label}: could not start '{self.command}': {e}") from e
+        proc = self._take(session_id)
         with self._lock:
             self._proc = proc
         if self._cancelled.is_set():  # stopped before the process existed
-            kill_tree(proc)
+            proc.kill()
         timed_out = threading.Event()
 
         def out_of_time() -> None:
             timed_out.set()
-            kill_tree(proc)
+            proc.kill()
 
         timer = threading.Timer(self.timeout, out_of_time)
         timer.daemon = True
         timer.start()
-        stderr_buf: list[str] = []
-        err_thread = threading.Thread(target=lambda: stderr_buf.append(proc.stderr.read()), daemon=True)
-        err_thread.start()
         state: dict[str, Any] = {"spoken": [], "final": None, "session_id": None, "error": None,
                                  "activity": on_activity or (lambda _s: None)}
+        stays = self.keep_open and self.keep_ready
+        over = False
         try:
-            assert proc.stdin is not None and proc.stdout is not None
-            try:
-                proc.stdin.write(stdin_text)
-                proc.stdin.close()
-            except OSError:
-                pass  # it quit without reading; its own error message below says why
-            for chunk in self._iter_events(proc.stdout):
-                said = self.parse_line(chunk, state)
-                if said:
-                    state["spoken"].append(said)
+            proc.send(self.build_input(text, session_id), last=not stays)
+            for event in self.read_events(proc):
+                said = self.parse_line(event, state)
+                for piece in [said] if isinstance(said, str) else said or []:
+                    state["spoken"].append(piece)
                     if on_chunk:
-                        on_chunk(said)
-            proc.wait()
+                        on_chunk(piece)
+                if stays and self.turn_over(event):
+                    over = True
+                    break
+            if not over:
+                proc.popen.wait()
         finally:
             timer.cancel()
-            kill_tree(proc)  # nothing to do unless something above failed
             with self._lock:
                 self._proc = None
-        err_thread.join(timeout=1)
+            if over and not (state["error"] or self._cancelled.is_set() or timed_out.is_set()):
+                proc.rest(state["session_id"] or session_id)
+                with self._start_lock:
+                    self._ready = proc
+            else:
+                proc.kill()  # nothing to do when it has ended by itself
         if timed_out.is_set():
             state["error"] = f"took longer than {self.timeout:g} seconds, so it was stopped"
-        elif state["error"] is None and proc.returncode and not (state["final"] or state["spoken"]):
-            err = "".join(stderr_buf).strip()
-            state["error"] = f"exited with code {proc.returncode}" + (f": {err[-450:]}" if err else "")
+        elif state["error"] is None and proc.popen.returncode and not (state["final"] or state["spoken"]):
+            err = proc.errors
+            state["error"] = f"exited with code {proc.popen.returncode}" + (f": {err[-450:]}" if err else "")
         if state["error"] is not None:
             state["error"] = str(state["error"])
         return state
 
-    @staticmethod
-    def _iter_events(stream: Iterable[str]) -> Iterable[dict[str, Any]]:
-        for line in stream:
-            line = line.strip()
-            if not line or not line.startswith("{"):
-                continue
+    # ------------------------------------------------------------- being ready
+    def _identity(self) -> tuple[Any, ...]:
+        """Everything a process is started with, except the session."""
+        return (self.command, self.build_args(None), list(self.extra_args), self.extra_env(), self.workdir)
+
+    def _start(self, session_id: str | None) -> CliProcess:
+        exe = self.resolve_executable()
+        if not exe:
+            raise AgentError(f"{self.label}: '{self.command}' is not installed or not on PATH")
+        identity = self._identity()  # first, because an adapter can remember the session it last built for
+        args = [exe, *self.build_args(session_id), *self.extra_args]
+        env = {**os.environ, "HEYAGENT_AGENT": self.name, **self.extra_env()}
+        try:
+            return CliProcess(args, env, self.workdir if os.path.isdir(self.workdir) else None,
+                              identity, session_id)
+        except OSError as e:
+            raise AgentError(f"{self.label}: could not start '{self.command}': {e}") from e
+
+    def _fits(self, ready: CliProcess | None, session_id: str | None) -> bool:
+        return (ready is not None and ready.session_id == session_id and ready.identity == self._identity()
+                and ready.usable() and not self.session_moved_on(ready))
+
+    def _take(self, session_id: str | None) -> CliProcess:
+        """The process for a turn: the one that waits, if it is the right one, else a new one."""
+        with self._start_lock:
+            ready, self._ready = self._ready, None
+            if self._fits(ready, session_id):
+                return ready
+            if ready is not None:
+                ready.close()
+            return self._start(session_id)
+
+    def prepare(self) -> None:
+        if not self.keep_ready or not (self.keep_open or self.waits_for_prompt):
+            return
+        with self._start_lock:
+            if self._in_turn:
+                return
+            session_id = self.session_id
+            if self._fits(self._ready, session_id):
+                self._ready.idle_since = time.monotonic()
+                return
+            ready, self._ready = self._ready, None
+            if ready is not None:
+                ready.close()
             try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(obj, dict):
-                yield obj
+                self._ready = self._start(session_id)
+            except AgentError:
+                pass  # the turn itself reports it
+
+    def close_idle(self, in_call: bool) -> None:
+        if in_call:
+            return
+        with self._start_lock:
+            ready = self._ready
+            if ready is None or (self.keep_open and time.monotonic() - ready.idle_since < KEEP_OPEN_S):
+                return
+            self._ready = None
+        ready.close()
 
     def cancel(self) -> None:
         self._cancelled.set()
         with self._lock:
             proc = self._proc
         if proc:
-            kill_tree(proc)
+            proc.kill()
+
+    def shutdown(self) -> None:
+        self.cancel()
+        with self._start_lock:
+            ready, self._ready = self._ready, None
+        if ready is not None:
+            ready.kill()

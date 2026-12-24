@@ -85,6 +85,14 @@ def test_its_own_list_of_models(make):
     assert a._conn is None and a.session_id is None  # asking leaves nothing behind
 
 
+def test_shutting_down_ends_the_program(make):
+    a = make()
+    a.ask("hello")
+    program = a._conn.proc
+    a.shutdown()
+    assert program.poll() is not None
+
+
 def test_signed_out(make, monkeypatch):
     monkeypatch.setenv("FAKE_SIGNED_OUT", "1")
     with pytest.raises(AgentError, match="copilot login"):
@@ -250,7 +258,7 @@ out(type="message_end", message={"role": "assistant", "stopReason": "stop"})
 def test_pi(tmp_path):
     a = agent("pi", tmp_path, command=program(tmp_path, "pi", PI), workdir=str(tmp_path))
     doing = []
-    assert a.ask("hello", on_activity=doing.append) == "Looking.\nDone: hello"
+    assert a.ask("hello", on_activity=doing.append) == "Looking. Done: hello"
     assert doing == ["Running npm test"]
     first = a.session_id
     a.ask("more")
@@ -285,6 +293,7 @@ def test_the_question_helper_always_answers_when_told(monkeypatch):
 OPENCLAW = """
 if "--local" not in args:
     sys.exit("connect ECONNREFUSED 127.0.0.1:18789")
+open(os.path.join(os.path.dirname(__file__), "ids"), "a").write("id=" + args[args.index("--session-id") + 1])
 text = open(args[args.index("--message-file") + 1], encoding="utf-8").read().strip().splitlines()[-1]
 print("Some notice")
 print(json.dumps({"payloads": [{"text": "You said: " + text}], "meta": {}}, indent=2))
@@ -295,7 +304,10 @@ def test_openclaw_without_its_gateway(tmp_path):
     a = agent("openclaw", tmp_path, "ollama:qwen3.5:9b", command=program(tmp_path, "openclaw", OPENCLAW),
               workdir=str(tmp_path))
     assert a.ask("hello") == "You said: hello"
-    assert a.session_id
+    first = a.session_id
+    assert first and f"id={first}" in (tmp_path / "ids").read_text()  # the one it was really started with
+    a.ask("more")
+    assert a.session_id == first
     from heyagent import paths
 
     assert not list(paths.data_dir().glob("message-*"))  # what you said is not left lying around

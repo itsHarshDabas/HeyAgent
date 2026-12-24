@@ -58,6 +58,18 @@ class Segmenter:
     def is_speech(self, level: float, boost: float = 1.0) -> bool:
         return level > max(self.threshold, self.noise * self.ratio) * boost
 
+    @property
+    def quiet_ms(self) -> int:
+        """How long the current utterance has been silent."""
+        return self._quiet * self.frame_ms if self.in_speech else 0
+
+    def heard(self) -> np.ndarray | None:
+        """The utterance so far as float32, or None while there isn't enough of it to be speech."""
+        if not self.in_speech or self._speech_frames * self.frame_ms < self.min_speech_ms:
+            return None
+        audio = np.concatenate(self._buf)
+        return audio.astype(np.float32) / 32768.0 if audio.dtype == np.int16 else audio.astype(np.float32)
+
     def reset(self) -> None:
         self.in_speech = False
         self._buf = []
@@ -122,11 +134,7 @@ class Segmenter:
             self._quiet += 1
         too_long = len(self._buf) * self.frame_ms >= self.max_utterance_s * 1000
         if self._quiet * self.frame_ms >= self.silence_ms or too_long:
-            audio = np.concatenate(self._buf)
-            audio = audio.astype(np.float32) / 32768.0 if audio.dtype == np.int16 else audio.astype(np.float32)
-            enough = self._speech_frames * self.frame_ms >= self.min_speech_ms
+            audio = self.heard()
             self.reset()
-            if enough:
-                return SegmentEvent("end", audio)
-            return SegmentEvent("end", None)
+            return SegmentEvent("end", audio)
         return None

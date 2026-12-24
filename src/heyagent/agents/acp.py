@@ -21,7 +21,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
 
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import ActivityCallback, AgentError, ChunkCallback, CliAgent
+from heyagent.agents.base import MESSAGE_END, ActivityCallback, AgentError, ChunkCallback, CliAgent
 from heyagent.models import Model, is_id
 from heyagent.proc import NO_WINDOW, kill_tree
 from heyagent.prompts import first_turn_wrapper
@@ -230,17 +230,18 @@ class AcpAgent(CliAgent):
         kind = obj.get("sessionUpdate")
         if kind == "agent_message_chunk":
             text = str((obj.get("content") or {}).get("text") or "")
-            if text and state["spoken"] and (state.pop("gap", False)
-                                             or obj.get("messageId") != state.get("message")):
+            if (text and state["spoken"] and state["spoken"][-1] is not MESSAGE_END
+                    and obj.get("messageId") != state.get("message")):
                 text = f"\n{text}"  # another message, not the rest of the last word
             if text:
                 state["message"] = obj.get("messageId")
             return text or None
         if kind == "tool_call":
-            state["gap"] = True
             what = describe_call(obj)
             if what:
                 state["activity"](what)
+            if state["spoken"] and state["spoken"][-1] is not MESSAGE_END:
+                return MESSAGE_END  # speak what it said, before the tool has finished
         return None
 
     # The connection -------------------------------------------------------------
@@ -407,6 +408,12 @@ class AcpAgent(CliAgent):
     def cancel(self) -> None:
         self._cancelled.set()
         self._interrupt()
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        if self._idle:
+            self._idle.cancel()
+        self._disconnect()
 
     def _interrupt(self) -> None:
         """Ask it to stop, and end the program if it doesn't."""

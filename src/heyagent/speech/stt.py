@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import threading
 import time
 import wave
@@ -15,22 +16,47 @@ class STT:
     name = "base"
     # Words the recognizer should expect, e.g. the agents' names. Set by the engine.
     hint: str = ""
+    # Whether transcribing speech that may turn out unfinished costs nothing but some computing.
+    local = False
 
     def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, hint: str | None = None) -> str:
         """`hint` replaces the default prompt for this one call (e.g. yes/no words at an approval)."""
         raise NotImplementedError
 
+    def warmup(self) -> None:
+        """Load what is needed, so the first request doesn't wait for it."""
+
     def maybe_unload(self) -> None:
         pass
 
 
+def _load_whisper(name: str, **kwargs: Any) -> Any:
+    from faster_whisper import WhisperModel
+
+    class Whisper(WhisperModel):
+        """Whisper always looks at 30 seconds of sound, silence added, and that is most of its work.
+        `frames` (100 per second) cuts the silence down."""
+
+        frames: int | None = None
+
+        def encode(self, features: np.ndarray) -> Any:
+            if self.frames and features.shape[-1] > self.frames:
+                features = np.ascontiguousarray(features[..., :self.frames])
+            return super().encode(features)
+
+    return Whisper(name, **kwargs)
+
+
 class FasterWhisperSTT(STT):
     name = "faster-whisper"
+    local = True
 
     def __init__(self, model: str = "small.en", device: str = "cpu", compute_type: str = "int8",
-                 language: str | None = "en", unload_after_idle_s: float = 600, beam_size: int = 5) -> None:
+                 language: str | None = "en", unload_after_idle_s: float = 600, beam_size: int = 5,
+                 window_s: float = 20) -> None:
         self.model_name = model
         self.beam_size = max(1, int(beam_size or 1))
+        self.window_s = float(window_s or 30)
         self.device = device
         self.compute_type = compute_type
         self.language = language or None
@@ -42,11 +68,15 @@ class FasterWhisperSTT(STT):
     def _load(self) -> Any:
         if self._model is None:
             try:
-                from faster_whisper import WhisperModel
+                self._model = _load_whisper(self.model_name, device=self.device, compute_type=self.compute_type)
             except ImportError as e:
                 raise RuntimeError("faster-whisper is not installed: pip install 'hey-agent[local]'") from e
-            self._model = WhisperModel(self.model_name, device=self.device, compute_type=self.compute_type)
+            self._last_used = time.monotonic()
         return self._model
+
+    def warmup(self) -> None:
+        with self._lock:
+            self._load()
 
     def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, hint: str | None = None) -> str:
         prompt = self.hint if hint is None else hint
@@ -57,15 +87,7 @@ class FasterWhisperSTT(STT):
             return ""
         with self._lock:
             model = self._load()
-            segments, _ = model.transcribe(
-                audio,
-                language=self.language,
-                beam_size=self.beam_size,
-                vad_filter=False,
-                condition_on_previous_text=False,
-                without_timestamps=True,
-                initial_prompt=prompt or None,
-            )
+            segments = self._segments(model, audio, prompt)
             kept = []
             for seg in segments:
                 # Whisper's own "this was not speech" rule: drops noise it would otherwise caption.
@@ -80,12 +102,46 @@ class FasterWhisperSTT(STT):
             self._last_used = time.monotonic()
         return clean_transcript(text, prompt)
 
+    def _segments(self, model: Any, audio: np.ndarray, prompt: str) -> list[Any]:
+        def run(frames: int | None, **options: Any) -> list[Any]:
+            model.frames = frames
+            segments, _ = model.transcribe(
+                audio,
+                language=self.language,
+                beam_size=self.beam_size,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                without_timestamps=True,
+                initial_prompt=prompt or None,
+                **options,
+            )
+            return list(segments)
+
+        seconds = audio.size / 16000
+        if seconds + 3 < self.window_s < 30:
+            # With less silence Whisper is faster, but now and then says a short sentence twice or loops.
+            # So it gets one try with a limited length, and anything doubtful is done the standard way.
+            segments = run(int(self.window_s * 50) * 2, temperature=0.0, max_new_tokens=int(40 + 8 * seconds))
+            if not _doubtful(segments):
+                return segments
+        return run(None)
+
     def maybe_unload(self) -> None:
         """Free the model's RAM after a long idle; it reloads in a second or two when needed."""
         if self._model is not None and self.unload_after_idle_s > 0:
             if time.monotonic() - self._last_used > self.unload_after_idle_s:
                 with self._lock:
                     self._model = None
+
+
+def _doubtful(segments: list[Any]) -> bool:
+    for seg in segments:
+        unsure = getattr(seg, "avg_logprob", 0.0) < -1.0 and getattr(seg, "no_speech_prob", 0.0) <= 0.6
+        if unsure or getattr(seg, "compression_ratio", 0.0) > 2.4:
+            return True
+    words = re.findall(r"[\w']+", " ".join(seg.text for seg in segments).lower())
+    half = len(words) // 2
+    return half > 0 and words[:half] == words[half:]
 
 
 class OpenAISTT(STT):
@@ -178,4 +234,5 @@ def build_stt(cfg: dict[str, Any], wake: bool = False) -> STT:
         s.get("language"),
         s.get("unload_after_idle_s", 600),
         s.get("beam_size", 5),
+        s.get("window_s", 20),
     )

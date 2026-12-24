@@ -7,10 +7,11 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from heyagent import paths
 from heyagent.agents.base import CliAgent
+from heyagent.agents.process import CliProcess
 from heyagent.models import Model, server_token
 from heyagent.prompts import first_turn_wrapper
 
@@ -50,10 +51,9 @@ class OpenClawAgent(CliAgent):
         return [Model(str(m["key"]), str(m.get("name") or m["key"]), "", str(m["key"]).split("/")[0])
                 for m in rows if m.get("key") and m.get("available") is not False]
 
-    @staticmethod
-    def _iter_events(stream: Any) -> Any:
+    def read_events(self, proc: CliProcess) -> Iterator[dict[str, Any]]:
         """One answer, written over many lines."""
-        text = "".join(stream)
+        text = "".join(proc.lines())
         try:
             obj = json.loads(text[text.index("{"):])
         except ValueError:

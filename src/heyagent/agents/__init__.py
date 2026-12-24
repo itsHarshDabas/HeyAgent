@@ -42,6 +42,7 @@ def build_agents(cfg: dict[str, Any], sessions: SessionStore) -> dict[str, Agent
     defaults = {
         "approvals": cfg.get("general", {}).get("approvals", "voice"),
         "approval_timeout": cfg.get("general", {}).get("approval_timeout", 90),
+        "keep_ready": cfg.get("general", {}).get("keep_ready", True),
         "computer_use": cfg.get("computer_use", {}),
         "local_models": cfg.get("local_models", {}),
     }

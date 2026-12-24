@@ -365,7 +365,7 @@ def test_with_real_processes(monkeypatch, tmp_path, fake_cli):
     script = tmp_path / "lead.py"
     script.write_text(f"""#!{sys.executable}
 import json, sys
-prompt = sys.stdin.read()
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 say = "Codex says it is fine." if "Answer from Codex" in prompt else "Asking.\\n@codex: check /x/a.py"
 print(json.dumps({{"type": "assistant", "session_id": "s1", "message": {{"content": [{{"type": "text", "text": say}}]}}}}))
 print(json.dumps({{"type": "result", "result": say, "session_id": "s1", "is_error": False}}))

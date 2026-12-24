@@ -20,6 +20,7 @@ class OpenCodeAgent(CliAgent):
     local_servers = ("ollama", "lmstudio")
     config_env = "OPENCODE_CONFIG_CONTENT"  # settings for one run, on top of your own files
     _back_to = ""  # the model to return to after another one was picked
+    waits_for_prompt = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         # No message argument: `opencode run` reads the whole prompt from stdin.

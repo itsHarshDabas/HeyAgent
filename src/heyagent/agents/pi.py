@@ -13,7 +13,7 @@ from typing import Any
 
 from heyagent import paths
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import CliAgent
+from heyagent.agents.base import MESSAGE_END, CliAgent
 from heyagent.models import Model, server_token, server_url
 
 EXTENSION = r"""// Written by HeyAgent. It is used only when HeyAgent starts Pi.
@@ -105,7 +105,7 @@ class PiAgent(CliAgent):
             state["session_id"] = obj.get("id") or self._sid
         elif kind == "message_update":
             part = obj.get("assistantMessageEvent") or {}
-            if part.get("type") == "text_start" and state["spoken"]:
+            if part.get("type") == "text_start" and state["spoken"] and state["spoken"][-1] is not MESSAGE_END:
                 return "\n"  # another block of text, not the rest of the last word
             if part.get("type") == "text_delta":
                 return part.get("delta") or None
@@ -116,4 +116,6 @@ class PiAgent(CliAgent):
                 state["error"] = str(message.get("errorMessage") or "the model gave an error") if failed else None
         elif kind == "tool_execution_start":
             state["activity"](describe_tool(str(obj.get("toolName")), obj.get("args") or {}))
+            if state["spoken"] and state["spoken"][-1] is not MESSAGE_END:
+                return MESSAGE_END  # speak what it said, before the tool has finished
         return None
