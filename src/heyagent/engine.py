@@ -20,6 +20,7 @@ from heyagent import team
 from heyagent.agents import Agent, AgentError, TurnCancelled, build_agents
 from heyagent.agents.activity import as_request
 from heyagent.events import EventBus
+from heyagent.models import as_dicts, short_name
 from heyagent.sessions import SessionStore
 from heyagent.speech.audio import Microphone, Player, Speaker, chime, pick, rescan_devices
 from heyagent.speech.stt import STT, build_stt
@@ -101,6 +102,7 @@ BARGE_IN_FRAMES = 6  # loud frames in a row (30 ms each) that count as talking o
 ECHO_HOLD_S = 0.6  # after we stop talking, the room (and the output buffer) still carries our voice
 MIC_SILENT_S = 3.0  # no frames for this long means the microphone is gone
 MIC_RETRY_S = 5.0
+MODELS_KEPT_S = 600.0  # ask an agent's CLI for its models again after this long
 
 GOODBYES = ["Talk soon.", "Okay, I'm here if you need me.", "Catch you later."]
 ACKS = ["Yeah?", "I'm here.", "What's up?", "Go ahead."]
@@ -146,6 +148,8 @@ class Engine:
         self._step: team.Step | None = None  # the running turn, when it belongs to one and isn't yours
         self._work: dict[str, team.Work] = {}  # the last thing each agent did
         self._told: dict[tuple[str, str], float] = {}  # (agent, other) -> which work of the other it knows
+        self._models: dict[str, tuple[float, list[Any]]] = {}  # agent -> when it was asked, its own models
+        self._picking = threading.Lock()
         self._offered: dict[str, list[str]] = {}  # agent -> the agents its last question to you was about
 
         a = cfg["audio"]
@@ -229,7 +233,9 @@ class Engine:
                     "type": a.type_name,
                     "wake_words": a.wake_words,
                     "voice": self.voice_for(n),
-                    "session": self.sessions.info(n),
+                    "session": self.sessions.info(a.session_key),
+                    "model": a.model,
+                    "model_name": short_name(a.model),
                     "available": checks[n][0],
                     "detail": checks[n][1],
                 }
@@ -334,6 +340,11 @@ class Engine:
                     self.speaker.voice = voice
                 self.bus.emit("log", message=f"{self.agents[agent].label} now speaks as {voice}")
                 self.bus.emit("snapshot", **self.snapshot())
+        elif c in ("models", "set_model"):
+            if agent in self.agents:
+                # Asking a CLI what it offers takes seconds, which the microphone can't wait for.
+                threading.Thread(target=self._list_models if c == "models" else self._set_model, daemon=True,
+                                 name=c, args=(self.agents[agent], cmd)).start()
         elif c == "say":
             self.speaker.say(cmd.get("text", ""), cmd.get("voice") or self.voice_for(agent))
         elif c == "turn_done":
@@ -347,6 +358,48 @@ class Engine:
             self._remote_audio(cmd, agent)
         elif c == "shutdown":
             self._stop.set()
+
+    # ---------------------------------------------------------------- models
+    def _list_models(self, agent: Agent, cmd: dict[str, Any]) -> None:
+        """Answers with a `models` event. An agent's own list is kept for a while, local models are not:
+        you may have just started Ollama to find them here."""
+        kept = self._models.get(agent.name)
+        fresh = kept is None or cmd.get("refresh") or time.monotonic() - kept[0] > MODELS_KEPT_S
+        local = agent.local_models()
+        if fresh:
+            if local:  # what is known already, while the rest is on its way
+                self._emit_models(agent, local, loading=True)
+            try:
+                own = agent.own_models()
+            except Exception as e:
+                own = []
+                self.bus.emit("log", message=f"{agent.label} did not say which models it has: {e}")
+            if own:
+                self._models[agent.name] = (time.monotonic(), own)
+        else:
+            own = kept[1]
+        self._emit_models(agent, local + own)
+
+    def _emit_models(self, agent: Agent, found: list[Any], loading: bool = False) -> None:
+        self.bus.emit("models", agent=agent.name, model=agent.model, models=as_dicts(found), loading=loading,
+                      local_servers=list(agent.local_servers))
+
+    def _set_model(self, agent: Agent, cmd: dict[str, Any]) -> None:
+        from heyagent import config as config_mod
+
+        with self._picking:
+            before = agent.picked
+            try:
+                note = agent.pick_model(cmd.get("model") or "")
+            except ValueError as e:
+                self.bus.emit("error", message=str(e))
+                return
+            if agent.picked != before:
+                config_mod.save_pref(["agents", agent.name, "picked_model"], agent.picked)
+        busy = self._turn_agent is agent
+        what = f"{agent.label} now uses {short_name(agent.model) if agent.model else 'its default model'}"
+        self.bus.emit("log", message=" ".join(x for x in (f"{what}{' from its next turn on' if busy else ''}.", note) if x))
+        self.bus.emit("snapshot", **self.snapshot())
 
     def _remote_audio(self, cmd: dict[str, Any], agent: str) -> None:
         """Push-to-talk from the phone (HeyRemote): handled like speech from the PC mic, except no

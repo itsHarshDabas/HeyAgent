@@ -93,6 +93,12 @@ DEFAULTS: dict[str, Any] = {
         "max_messages": 6,  # messages to other agents for one request
         "max_minutes": 20,
     },
+    "local_models": {
+        # Models that Ollama and LM Studio serve on this computer, in the same list as the agent's own.
+        "enabled": True,
+        "ollama_url": "",  # default: http://127.0.0.1:11434, or OLLAMA_HOST if you set that
+        "lmstudio_url": "",  # default: http://127.0.0.1:1234
+    },
     "bubble": {
         # The floating agent bubble (`heyagent bubble`). These keys work from any app.
         "next_agent_key": "ctrl+alt+h",
@@ -151,6 +157,17 @@ DEFAULTS: dict[str, Any] = {
             "voice": "am_fenrir",
             "wake_words": ["open code", "opencode", "open coat"],
             "command": "opencode",
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "kilo": {
+            "type": "kilo",
+            "label": "Kilo Code",
+            "voice": "bm_george",
+            "wake_words": ["kilo", "kilo code", "keelo", "kila"],
+            "command": "kilo",
+            "only_if_installed": True,  # shows up by itself; a section in config.toml always shows it
             "workdir": "~",
             "extra_args": [],
             "timeout": 600,
@@ -223,7 +240,11 @@ def _parse(path: Path) -> dict[str, Any]:
 
 def load(path: Path | None = None) -> dict[str, Any]:
     path = path or paths.config_path()
-    cfg = deep_merge(DEFAULTS, _parse(path) if path.exists() else {})
+    user = _parse(path) if path.exists() else {}
+    cfg = deep_merge(DEFAULTS, user)
+    for name in user.get("agents", {}):
+        if "only_if_installed" not in user["agents"][name]:
+            cfg["agents"][name]["only_if_installed"] = False
     # Choices made in the TUI (like an agent's voice) live in prefs.json and win over the file. A voice
     # saved for an agent that has since been removed from the file must not bring half of it back.
     prefs = load_prefs()
@@ -280,11 +301,18 @@ enabled = false
 [web]
 port = 4392   # the page in your browser, http://127.0.0.1:4392 (open it with `heyagent web`)
 
+[local_models]
+# Models from Ollama and LM Studio show up in the list of models when they run
+enabled = true
+# ollama_url = "http://127.0.0.1:11434"
+# lmstudio_url = "http://127.0.0.1:1234"
+
 [agents.claude]
 voice = "af_heart"
 type = "claude-code"
 wake_words = ["claude", "cloud", "clod"]
 workdir = "~"            # folder the agent works in
+# model = "opus"         # or pick one in HeyAgent (F3). Every agent takes this setting
 # extra_args = ["--permission-mode", "acceptEdits"]
 
 [agents.codex]
@@ -306,6 +334,10 @@ wake_words = ["open code", "opencode"]
 workdir = "~"
 # model = "anthropic/claude-sonnet-5-5"
 # extra_args = ["--auto"]   # auto-approve permissions
+
+# Kilo Code shows up by itself once it is installed
+# [agents.kilo]
+# workdir = "~"
 
 [agents.cline]
 voice = "af_bella"

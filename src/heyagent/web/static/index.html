@@ -56,6 +56,7 @@
 <section id="sheet" aria-label="Conversation">
   <header>
     <h2 id="who"></h2>
+    <button class="pill" id="open-models" title="Pick a model (S)"><svg><use href="#i-model"/></svg><span id="model-now"></span></button>
     <button class="pill" id="open-voices" title="Pick a voice (V)"><svg><use href="#i-voice"/></svg><span id="voice-now"></span></button>
     <button class="pill" id="new-session" title="Forget this conversation and start fresh"><svg><use href="#i-new"/></svg><span>New session</span></button>
   </header>
@@ -76,6 +77,18 @@
     <p>Pick one to hear it. The icons show which agents use a voice now.</p>
     <div id="voice-list" role="radiogroup" aria-labelledby="voices-title"></div>
     <footer><button class="solid" id="use-voice" value="use"></button></footer>
+  </form>
+</dialog>
+
+<dialog id="models" aria-labelledby="models-title">
+  <form method="dialog">
+    <header>
+      <h2 id="models-title"></h2>
+      <button type="button" class="plain" id="close-models" aria-label="Close"><svg><use href="#i-cross"/></svg></button>
+    </header>
+    <input id="model-search" type="search" aria-label="Search models" placeholder="Search, or type the name of a model" autocomplete="off" spellcheck="false">
+    <div id="model-list" role="group" aria-labelledby="models-title"></div>
+    <p id="model-note" role="status"></p>
   </form>
 </dialog>
 

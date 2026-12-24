@@ -9,7 +9,8 @@ export const TYPES = {
   codex: { color: "#10b981", icon: "codex", install: "npm install -g @openai/codex", resume: "codex resume" },
   gemini: { color: "#4f8df7", icon: "gemini", install: "npm install -g @google/gemini-cli", resume: "gemini --resume" },
   opencode: { color: "#f5b83d", icon: "opencode", install: "npm install -g opencode-ai", resume: "opencode --session" },
-  cline: { color: "#a78bfa", icon: "cline", install: "npm install -g cline" },
+  kilo: { color: "#c9e265", icon: "kilo", install: "npm install -g @kilocode/cli", resume: "kilo --session" },
+  cline: { color: "#a78bfa", icon: "cline", install: "npm install -g cline", resume: "cline --id" },
 };
 const FALLBACK = ["#f472b6", "#22d3ee", "#fb923c", "#84cc16", "#e879f9"];
 
@@ -49,6 +50,19 @@ export function voiceName(voice) {
   if (voice.length > 3 && voice[2] === "_")
     return voice.slice(3).split("_").map((w) => w[0]?.toUpperCase() + w.slice(1)).join(" ");
   return voice;
+}
+
+/** The models that fit a search, with a heading for each kind: [{ title, models }]. The default comes first. */
+export function modelGroups(models, search, label) {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = new Map();
+  for (const m of [{ id: "", label: "Default", about: `${label} decides`, group: "" }, ...models]) {
+    const title = m.id ? m.group || label : "";
+    if (!words.every((w) => `${m.id} ${m.label} ${title}`.toLowerCase().includes(w))) continue;
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title).push(m);
+  }
+  return [...groups].map(([title, found]) => ({ title, models: found }));
 }
 
 export function wakePhrase(info) {

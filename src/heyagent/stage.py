@@ -46,6 +46,8 @@ def _icon_distance(kind: str, x, y, stroke: float):
         return (np.power(np.power(u, 0.62) + np.power(v, 0.62), 1 / 0.62) - 1) * 5.5
     elif kind == "opencode":  # code brackets
         lines = ((8, 6, 2.5, 12), (2.5, 12, 8, 18), (16, 6, 21.5, 12), (21.5, 12, 16, 18))
+    elif kind == "kilo":  # a K
+        lines = ((6, 3.5, 6, 20.5), (18, 4, 7.5, 12), (7.5, 12, 18, 20))
     elif kind == "cline":  # a small robot
         head = np.abs(_box(x, y, 12, 13.5, 9, 7, 3.5)) - stroke / 2
         eyes = np.minimum(np.hypot(x - 8.4, y - 13.5), np.hypot(x - 15.6, y - 13.5)) - max(1.5, stroke * 0.55)

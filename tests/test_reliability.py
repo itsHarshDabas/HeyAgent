@@ -67,6 +67,7 @@ class Blocking:
     computer_use = False
     session_id = "s"
     type_name = "fake"
+    session_key, model, picked, local_servers = "fake", "", "", ()
 
     def __init__(self, name, reply="Done."):
         self.name, self.label, self.reply = name, name.title(), reply

@@ -19,6 +19,7 @@ from textual.widgets import Input, Label, ListItem, ListView, Static
 from heyagent.agents.activity import as_request
 from heyagent.control import ControlClient, daemon_running
 from heyagent.stage import QUIET
+from heyagent.tui_models import ModelScreen
 from heyagent.tui_widgets import (
     AMBER, BG, FAINT, GREEN, GREY, INSTALL, LINE, MUTED, PANEL, PANEL_2, RED, STAGE_ICONS, STATE_LABEL, TEXT,
     AgentClicked, AgentRow, AgentTab, ChatView, KeyBar, MessageBox, StageView, agent_color, chip, gradient, logo, meter,
@@ -279,6 +280,7 @@ class HelpScreen(ModalScreen[None]):
         ("Ctrl+E", "hang up"),
         ("Ctrl+Up / Ctrl+Down", "switch agent (or click one)"),
         ("F2", "mute the microphone"),
+        ("F3", "pick the model it runs on, also from Ollama or LM Studio"),
         ("Ctrl+O", "pick a voice for the selected agent"),
         ("Ctrl+N", "start a new session with the agent"),
         ("Ctrl+B", "open or close the floating bubble"),
@@ -355,6 +357,7 @@ class HeyAgentApp(App):
         Binding("ctrl+up", "prev_agent", "Prev agent", show=False),
         Binding("ctrl+down", "next_agent", "Next agent", show=False),
         Binding("ctrl+o", "voices", "Voices"),
+        Binding("f3", "models", "Model"),
         Binding("ctrl+n", "new_session", "New session"),
         Binding("ctrl+r", "reconnect", "Reconnect", show=False),
         Binding("ctrl+b", "bubble", "Bubble"),
@@ -603,6 +606,9 @@ class HeyAgentApp(App):
             chat.partial(info, color, str(ev.get("text") or ""))
         elif t == "speaking":
             self._say(str(ev.get("text", "")), seconds=float(ev.get("seconds") or 0))
+        elif t == "models":
+            if isinstance(self.screen, ModelScreen) and self.screen.agent == who:
+                self.screen.show(ev)
         elif t == "dequeued":
             chat.sent(str(who), "not sent" if ev.get("dropped") else "")
         elif t == "approval":
@@ -833,6 +839,8 @@ class HeyAgentApp(App):
             t.append("not found", style=RED)
         else:
             t.append_text(meter(self.level, color, 20))
+        t.append("\nModel    ", style=FAINT)
+        t.append(info.get("model_name") or "default", style=mix(MUTED, color, 0.5) if info.get("model") else MUTED)
         sid = (info.get("session") or {}).get("session_id")
         t.append("\nSession  ", style=FAINT)
         t.append((sid if len(sid) <= 20 else sid[:19] + "…") if sid else "new", style=MUTED)
@@ -954,7 +962,8 @@ class HeyAgentApp(App):
         info = self._info(self.selected)
         sid = (info.get("session") or {}).get("session_id")
         resume = {"claude-code": "claude --resume {}", "codex": "codex resume {}", "gemini": "gemini --resume {}",
-                  "opencode": "opencode --session {}"}.get(info.get("type", ""))
+                  "opencode": "opencode --session {}", "kilo": "kilo --session {}",
+                  "cline": "cline --id {}"}.get(info.get("type", ""))
         self.push_screen(HelpScreen(resume.format(sid) if resume and sid else None))
 
     def action_voices(self) -> None:
@@ -970,6 +979,14 @@ class HeyAgentApp(App):
         info = self._info(self.selected)
         self.push_screen(VoiceScreen(voices, self.selected, info.get("label", self.selected), info.get("voice"),
                                      self._color_of(self.selected), str(self.snapshot.get("tts") or ""), used))
+
+    def action_models(self) -> None:
+        if isinstance(self.screen, (ModelScreen, ApprovalScreen)):
+            return
+        info = self._info(self.selected)
+        self.push_screen(ModelScreen(self.selected, info.get("label", self.selected), info.get("model") or "",
+                                     self._color_of(self.selected)))
+        self.send({"cmd": "models", "agent": self.selected})
 
     def action_reconnect(self) -> None:
         if self.connected or self._start is None:

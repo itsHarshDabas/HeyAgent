@@ -14,6 +14,7 @@ TYPE_COLORS = {
     "codex": "#10b981",
     "gemini": "#4f8df7",
     "opencode": "#f5b83d",
+    "kilo": "#c9e265",
     "cline": "#a78bfa",
 }
 FALLBACK = ["#f472b6", "#22d3ee", "#fb923c", "#84cc16", "#e879f9"]
@@ -34,6 +35,7 @@ TYPE_ICONS = {
     "codex": "codex",
     "gemini": "gemini",
     "opencode": "opencode",
+    "kilo": "kilo",
     "cline": "cline",
 }
 
@@ -68,6 +70,7 @@ def agent_color(info: dict[str, Any], index: int = 0) -> str:
 class BubbleModel:
     def __init__(self) -> None:
         self.agents: list[dict[str, Any]] = []
+        self.models: dict[str, dict[str, Any]] = {}  # agent -> its last `models` event
         self.selected = ""
         self.active: str | None = None
         self.state = "offline"
@@ -152,6 +155,8 @@ class BubbleModel:
             by_name = {a["name"]: a for a in ev.get("agents", [])}
             if by_name:
                 self.agents = [by_name.get(a["name"], a) for a in self.agents] or list(by_name.values())
+        elif t == "models":
+            self.models[str(ev.get("agent"))] = ev
         elif t == "speaking":
             self.caption = str(ev.get("text") or "")
             self.spoken_at, self.spoken_s = now, float(ev.get("seconds") or 0.0)
@@ -262,6 +267,8 @@ class BubbleModel:
             return Pill("activity", f"{self.label(self.busy or None)} · working".upper(), text, buttons=buttons)
         if hover:
             title = "HeyAgent isn't running" if state == "offline" else self.label()
+            if state != "offline" and self.info().get("model"):
+                title += f" · {self.info().get('model_name')}"
             return Pill("hover", title.upper(), self.hint(), buttons=buttons)
         return None
 
@@ -363,6 +370,16 @@ class BubbleModel:
             "stop": [{"cmd": "stop", "cancel": self.effective_state == "thinking"}],
             "hangup": [{"cmd": "hangup"}],
         }[button]
+
+    def model_menu(self) -> list[tuple[str, list[tuple[str, str]]]]:
+        """[(heading, [(model id, what to call it)])] for the agent in use. The default has no heading."""
+        groups: dict[str, list[tuple[str, str]]] = {"": [("", "Default")]}
+        for m in self.models.get(self.focus, {}).get("models") or []:
+            groups.setdefault(m.get("group") or self.label(), []).append((m["id"], m["label"]))
+        current = self.info().get("model") or ""
+        if current and not any(current == i for rows in groups.values() for i, _ in rows):
+            groups[""].append((current, str(self.info().get("model_name") or current)))
+        return list(groups.items())
 
     def pick(self, name: str) -> list[dict[str, Any]]:
         """Switch straight to one agent."""

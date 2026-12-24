@@ -76,9 +76,10 @@ class SessionStore:
             self._save()
 
     def reset(self, agent: str) -> None:
+        """Forget the session, and for a plain agent name also those it has on local models."""
         with self._lock:
             self._refresh()
-            self._data.pop(agent, None)
+            self._data = {k: v for k, v in self._data.items() if k != agent and not k.startswith(f"{agent}@")}
             self._save()
 
     def _save(self) -> None:

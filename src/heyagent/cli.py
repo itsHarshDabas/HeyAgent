@@ -97,7 +97,7 @@ def cmd_status(args) -> int:
     for a in h.get("agents", []):
         sid = (a.get("session") or {}).get("session_id") or "-"
         ok = "ok" if a.get("available") else a.get("detail")
-        print(f"  {a['name']:<8} {a['label']:<14} voice={a.get('voice') or '-':<11} session={sid}  [{ok}]")
+        print(f"  {a['name']:<8} {a['label']:<14} model={a.get('model') or 'default'} voice={a.get('voice') or '-':<11} session={sid}  [{ok}]")
     return 0
 
 
@@ -232,6 +232,66 @@ def cmd_voices(args) -> int:
     return 0
 
 
+def cmd_models(args) -> int:
+    """Which model each agent uses, what an agent offers, or another one for it."""
+    from heyagent.agents import build_agents
+    from heyagent.control import ControlClient
+    from heyagent.sessions import SessionStore
+
+    agents = build_agents(_cfg(args), SessionStore())
+    if not args.agent:
+        for name, agent in agents.items():
+            print(f"  {name:<10} {agent.model or 'default'}")
+        print("\nSee what one offers with `heyagent models claude`, pick with `heyagent models claude opus`, and go "
+              "back with `heyagent models claude default`.")
+        return 0
+    agent = agents.get(args.agent)
+    if agent is None:
+        print(f"Unknown agent '{args.agent}'. Configured: {', '.join(agents)}")
+        return 2
+    if not args.model:
+        group = None
+        for m in [*agent.local_models(), *agent.own_models()]:
+            if m.group != group:
+                group = m.group
+                print(f"\n{group or agent.label}")
+            mark = "*" if m.id == agent.model else " "
+            print(f"{mark} {m.id:<40} {' · '.join(x for x in (m.label if m.label != m.id else '', m.about) if x)}".rstrip())
+        print(f"\nIn use: {agent.model or 'the default of ' + agent.label}. Any other name it knows works too.")
+        return 0
+    model = "" if args.model == "default" else args.model
+    try:
+        client = ControlClient()
+    except (OSError, ValueError):
+        client = None
+    if client is not None and client.hello.get("version") == __version__:
+        from heyagent.models import clean_id
+
+        clean_id(model)
+        client.send({"cmd": "set_model", "agent": agent.name, "model": model})
+        client.sock.settimeout(30)
+        try:
+            for ev in client.events():
+                if ev.get("replay"):
+                    continue
+                if ev.get("type") == "error":
+                    print(f"Error: {ev.get('message')}")
+                    return 1
+                if ev.get("type") == "log" and str(ev.get("message")).startswith(f"{agent.label} now uses"):
+                    print(ev["message"])
+                    return 0
+        except OSError:
+            pass
+        finally:
+            client.close()
+        print("Error: HeyAgent did not answer. Look at `heyagent status`.")
+        return 1
+    note = agent.pick_model(model)
+    config_mod.save_pref(["agents", agent.name, "picked_model"], agent.picked)
+    print(" ".join(x for x in (f"{agent.label} now uses {agent.model or 'its default model'}.", note) if x))
+    return 0
+
+
 def cmd_devices(args) -> int:
     from heyagent.speech.audio import list_devices
 
@@ -340,6 +400,10 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--play", action="store_true")
     v.add_argument("only", nargs="*", help="voice ids to preview")
 
+    m = sub.add_parser("models", help="show or change the model an agent uses")
+    m.add_argument("agent", nargs="?")
+    m.add_argument("model", nargs="?", help="a model from the list, or `default`")
+
     sub.add_parser("devices", help="list audio devices")
 
     se = sub.add_parser("sessions", help="list, reset or set agent sessions")
@@ -356,6 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "init": cmd_init, "run": cmd_run, "start": cmd_start, "stop": cmd_stop, "status": cmd_status,
     "tui": cmd_tui, "bubble": cmd_bubble, "web": cmd_web, "ask": cmd_ask, "say": cmd_say, "voices": cmd_voices,
+    "models": cmd_models,
     "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
 }
 

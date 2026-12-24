@@ -130,5 +130,5 @@ def test_cline_session_from_history(fake_cli, tmp_path):
     reply = a.ask("add a test")
     assert "add a test" in reply
     assert store.get("cline") == "cline-task-42"
-    assert a.build_args("cline-task-42")[-2:] == ["--id", "cline-task-42"]
+    assert a.build_args("cline-task-42")[-3:-1] == ["--id", "cline-task-42"]
     assert "add more" in a.ask("add more")

@@ -24,6 +24,9 @@ ICONS = {
     # Code brackets.
     "opencode": '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" fill="none" stroke="{ink}" '
                 'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    # A K.
+    "kilo": '<path d="M6.5 4v16M17.5 4.5L7.5 12l10 7.5" fill="none" stroke="{ink}" stroke-width="2.6" '
+            'stroke-linecap="round" stroke-linejoin="round"/>',
     # A small robot.
     "cline": '<rect x="4.5" y="8" width="15" height="11.5" rx="3.5" fill="none" stroke="{ink}" stroke-width="2.2"/>'
              '<path d="M12 4.5V8M9.5 16.2h5" fill="none" stroke="{ink}" stroke-width="2.2" stroke-linecap="round"/>'

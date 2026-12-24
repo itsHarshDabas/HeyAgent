@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import re
+from pathlib import Path
 from typing import Any
 
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
-from heyagent.proc import NO_WINDOW
+from heyagent.models import Model, split_local
 from heyagent.prompts import first_turn_wrapper
 
 _ID_KEYS = ("taskId", "sessionId", "session_id", "task_id")
@@ -32,16 +33,68 @@ def _find_id(obj: Any) -> str | None:
     return None
 
 
+# With --json Cline insists on a prompt argument and adds what comes on stdin to it. What you say stays
+# off the command line: other programs can see that, and on Windows it is limited and hard to quote.
+_LEAD = "The user says:"
+
+
+def _provider_settings() -> dict[str, Any]:
+    """Cline's own file with the providers you set up and the one it used last. Read only."""
+    home = Path(os.environ.get("CLINE_DATA_DIR") or Path(os.environ.get("CLINE_DIR") or "~/.cline") / "data")
+    try:
+        data = json.loads((home.expanduser() / "settings" / "providers.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _providers() -> dict[str, str]:
+    """Provider -> the model you last used with it."""
+    rows = _provider_settings().get("providers")
+    if not isinstance(rows, dict):
+        return {}
+    return {name: str(((row or {}).get("settings") or {}).get("model") or "")
+            for name, row in rows.items() if isinstance(row, dict)}
+
+
 class ClineAgent(CliAgent):
+    """A model id here is "provider:model", or only the model for the provider in use."""
+
     type_name = "cline"
     default_command = "cline"
+    local_servers = ("ollama", "lmstudio")
+    model_flags = ("--model", "-m", "--provider", "-P")
+
+    def _model_args(self) -> list[str]:
+        # Cline makes the model of a run its new default, so ours is put back by naming it.
+        model = self.model or str(self.cfg.get("own_default") or "")
+        if not model:
+            return []
+        provider, sep, name = model.partition(":")
+        if sep and (split_local(model)[0] or provider == "cline" or provider in _providers()):
+            return ["--provider", provider, *(["--model", name] if name else [])]
+        return ["--model", model]
+
+    def model_changes(self, model: str) -> str:
+        if model and not self.model:
+            last = str(_provider_settings().get("lastUsedProvider") or "cline")
+            self.cfg["own_default"] = f"{last}:{_providers().get(last, '')}"
+            from heyagent import config as config_mod
+
+            config_mod.save_pref(["agents", self.name, "own_default"], self.cfg["own_default"])
+        return ""
+
+    def own_models(self) -> list[Model]:
+        # Cline has no command that lists them, so these are the ones you set up in it.
+        return [Model(f"{provider}:{name}", name, "", provider) for provider, name in _providers().items()
+                if name and provider not in self.local_servers]
 
     def build_args(self, session_id: str | None) -> list[str]:
         # The prompt arrives on stdin; Cline runs headless when stdin is piped.
-        args = ["--json", "-c", self.workdir]
+        args = ["--json", "-c", self.workdir, *self._model_args()]
         if session_id:
             args += ["--id", session_id]
-        return args
+        return [*args, _LEAD]
 
     def build_input(self, text: str, session_id: str | None) -> str:
         return text if session_id else first_turn_wrapper(text, self.prompt)
@@ -55,15 +108,19 @@ class ClineAgent(CliAgent):
             if obj.get("finishReason") == "aborted":
                 state["error"] = "the run was aborted"
             if isinstance(obj.get("text"), str) and obj["text"].strip():
-                state["final"] = obj["text"]
+                # In front of its answer when it ends the run with its own "submit" tool.
+                state["final"] = re.sub(r"^Submission recorded \([^)]*\): ", "", obj["text"])
+            state["done"] = obj.get("finishReason") == "completed"
         elif kind == "agent_event":
             ev = obj.get("event") or {}
             tool = ev.get("toolName") or ev.get("tool") or ev.get("name")
-            if tool and ev.get("type") in ("tool_call", "tool_use", "tool_start", "tool_call_start"):
+            started = ev.get("type") == "content_start" and ev.get("contentType") == "tool"
+            if tool and tool != "submit_and_exit" and (
+                    started or ev.get("type") in ("tool_call", "tool_use", "tool_start", "tool_call_start")):
                 state["activity"](describe_tool(str(tool), ev.get("input") or ev.get("args") or ev.get("parameters")))
             if ev.get("type") == "done" and isinstance(ev.get("text"), str) and not state["final"]:
                 state["final"] = ev["text"]
-        elif kind == "error":
+        elif kind == "error" and not state.get("done"):  # after the answer it is only about cleaning up
             state["error"] = str(obj.get("message") or "cline error")
         return None
 
@@ -78,17 +135,7 @@ class ClineAgent(CliAgent):
         return reply
 
     def _latest_session_id(self) -> str | None:
-        exe = self.resolve_executable()
-        if not exe:
-            return None
-        try:
-            out = subprocess.run(
-                [exe, "history", "--json", "--limit", "1"], capture_output=True, text=True, timeout=20,
-                cwd=self.workdir if os.path.isdir(self.workdir) else None, encoding="utf-8", errors="replace",
-                creationflags=NO_WINDOW,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            return None
+        out = self.query("history", "--json", "--limit", "1", timeout=20)
         for line in out.splitlines() or [out]:
             try:
                 data = json.loads(line)

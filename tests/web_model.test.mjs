@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 // Without a package.json, Node would not read model.js as a module.
 const source = readFileSync(new URL("../src/heyagent/web/static/model.js", import.meta.url), "utf8");
-const { asDone, asRequest, Call, voiceName, wakePhrase } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { asDone, asRequest, Call, modelGroups, voiceName, wakePhrase } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 const AGENTS = [
   { name: "claude", type: "claude-code", label: "Claude Code", wake_words: ["claude"], voice: "af_heart" },
@@ -139,4 +139,15 @@ test("words", () => {
   assert.equal(voiceName("nova"), "nova");
   assert.equal(voiceName(undefined), "Default voice");
   assert.equal(wakePhrase({ wake_words: ["open code"] }), "Hey Open Code");
+});
+
+test("the models to pick from", () => {
+  const found = [
+    { id: "ollama:qwen3.5:9b", label: "qwen3.5:9b", about: "9B", group: "Ollama" },
+    { id: "opus", label: "Opus", about: "", group: "" },
+  ];
+  const ids = (search) => modelGroups(found, search, "Claude Code").map((g) => [g.title, g.models.map((m) => m.id)]);
+  assert.deepEqual(ids(""), [["", [""]], ["Ollama", ["ollama:qwen3.5:9b"]], ["Claude Code", ["opus"]]]);
+  assert.deepEqual(ids("OLL 9b"), [["Ollama", ["ollama:qwen3.5:9b"]]]);
+  assert.deepEqual(ids("nothing like it"), []);
 });
