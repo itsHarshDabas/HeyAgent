@@ -13,6 +13,7 @@ from heyagent import paths
 from heyagent.agents.base import CliAgent
 from heyagent.agents.process import CliProcess
 from heyagent.models import Model, server_token
+from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY
 from heyagent.prompts import first_turn_wrapper
 
 # It is not running, or was never set up.
@@ -23,6 +24,9 @@ class OpenClawAgent(CliAgent):
     type_name = "openclaw"
     default_command = "openclaw"
     local_servers = ("ollama", "lmstudio")
+    usual_permission = (OWN, OWN)
+    permission_missing = dict.fromkeys(
+        (ASK, READ_ONLY, APPROVE_ALL), "Its Gateway decides. Change that with `openclaw approvals` in a terminal")
     _no_gateway = False
 
     def build_args(self, session_id: str | None) -> list[str]:

@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+from pathlib import Path
 from typing import Any
 
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
+from heyagent.agents.codex_asking import CodexAsking
 from heyagent.models import Model, server_url
+from heyagent.permissions import APPROVE_ALL, OWN, READ_ONLY
 from heyagent.prompts import first_turn_wrapper
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 
 class CodexAgent(CliAgent):
@@ -17,9 +27,20 @@ class CodexAgent(CliAgent):
     local_servers = ("ollama", "lmstudio")
     local_sessions_apart = True  # "Cannot change this thread's model provider on resume"
     waits_for_prompt = True
+    usual_permission = (OWN, OWN)
+    permission_flags = ("--sandbox", "-s", "--ask-for-approval", "-a", "--approvals-reviewer")
+    permission_switches = ("--full-auto", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "--yolo")
+    asks_through = CodexAsking
 
     def build_args(self, session_id: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check"]
+        if self.permission == READ_ONLY:
+            args += ["--sandbox", "read-only"]
+        elif self.permission == APPROVE_ALL:
+            args.append("--dangerously-bypass-approvals-and-sandbox")
+        elif session_id and not self.own_rules() and self.sessions.info(self.session_key).get("permission"):
+            # Codex goes on with what the conversation had, which could be everything.
+            args += ["--sandbox", self._own_sandbox()]
         server, name = self.local
         if server:
             args += ["-c", f"model_provider={server}"]
@@ -29,6 +50,16 @@ class CodexAgent(CliAgent):
             args += ["resume", session_id]
         args.append("-")  # read the prompt from stdin
         return args
+
+    @staticmethod
+    def _own_sandbox() -> str:
+        """The sandbox a new conversation would get from your Codex settings."""
+        home = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
+        try:
+            mode = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("sandbox_mode")
+        except (OSError, ValueError):
+            mode = None
+        return mode if mode in ("read-only", "workspace-write", "danger-full-access") else "read-only"
 
     def extra_env(self) -> dict[str, str]:
         server = self.local[0]

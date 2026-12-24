@@ -59,19 +59,19 @@ The first run downloads the speech models once (Whisper `small.en`, about 250 MB
 | Agent | Say | Command it uses | Local models | Asks you out loud first |
 |---|---|---|---|---|
 | Claude Code | "Hey Claude" | `claude` | yes | yes |
-| Codex CLI | "Hey Codex" | `codex` | yes | no, its own settings decide |
-| Gemini CLI | "Hey Gemini" | `gemini` | no, it can't use them | no, its own settings decide |
-| OpenCode | "Hey OpenCode" | `opencode` | yes | no, its own settings decide |
+| Codex CLI | "Hey Codex" | `codex` | yes | when you pick it |
+| Gemini CLI | "Hey Gemini" | `gemini` | no, it can't use them | when you pick it |
+| OpenCode | "Hey OpenCode" | `opencode` | yes | when you pick it |
 | Cline | "Hey Cline" | `cline` | yes | yes |
-| Kilo Code | "Hey Kilo" | `kilo` | yes | no, its own settings decide |
+| Kilo Code | "Hey Kilo" | `kilo` | yes | when you pick it |
 | Copilot CLI | "Hey Copilot" | `copilot` | yes | yes |
 | Qwen Code | "Hey Qwen" | `qwen` | yes | yes |
 | Droid | "Hey Droid" | `droid` | yes | yes |
 | Pi | "Hey Pi" | `pi` | yes | yes |
 | Oh My Pi | "Hey Oh My Pi" | `omp` | yes | yes |
 | Hermes Agent | "Hey Hermes" | `hermes` | yes | for commands it finds dangerous |
-| OpenClaw | "Hey OpenClaw" | `openclaw` | yes | no, its own settings decide |
-| DeepSeek Harness | "Hey DeepSeek" | `dsh` | yes | no, it works in its own sandbox |
+| OpenClaw | "Hey OpenClaw" | `openclaw` | yes | no, OpenClaw's own settings decide |
+| DeepSeek Harness | "Hey DeepSeek" | `dsh` | yes | when you pick it, for what its sandbox blocks |
 
 The first five are always in the list. The others show up by themselves once their command is installed. A few need something extra:
 
@@ -104,6 +104,37 @@ ollama_url = "http://127.0.0.1:11434"     # another address or computer
 lmstudio_url = "http://127.0.0.1:1234"
 ```
 
+## Permissions
+
+Pick what each agent may do. It counts from the next thing you say, the conversation goes on, and HeyAgent remembers it.
+
+| Mode | What it means |
+|---|---|
+| **Ask for approval** | It asks you out loud before it changes files or runs commands |
+| **Read-only** | It looks at your files and changes nothing |
+| **Approve all** | It does everything without asking. Only use this in folders you're happy for it to change |
+
+| Where | How |
+|---|---|
+| Terminal UI | `F4` for the selected agent |
+| Web page | `P`, or the shield button |
+| Bubble | Right-click, then **Permission** |
+| Command line | `heyagent permissions claude` shows them, `heyagent permissions claude read-only` picks one, `heyagent permissions claude default` goes back |
+| Config | `permission = "read-only"` for an agent. What you pick on screen wins |
+
+Not every agent can keep to every mode. HeyAgent shows that instead of pretending:
+
+- **Hermes Agent** has no read-only mode, because it runs most commands without asking anyone. When it asks for approval, that is for edits and for commands it finds dangerous.
+- **OpenClaw** can't be changed from here. Its Gateway decides (`openclaw approvals`).
+- **DeepSeek Harness** fixes this when a conversation begins, so another mode starts a new one. It asks for what its read-only sandbox blocks.
+- **Gemini, OpenCode, Kilo Code, Copilot and Pi** can't run any command in read-only mode, not even `git status`. The others can still run commands that only look.
+- Until you pick a mode, Codex, Gemini, OpenCode, Kilo Code and DeepSeek Harness go by their own settings.
+- Claude's [computer use](#computer-use-let-claude-see-and-use-your-apps) only works with "Ask for approval".
+
+## New session
+
+Start fresh when an agent should forget the conversation: `Ctrl+N` in the terminal UI, **New session** on the web page, right-click the bubble and pick **New session**, or run `heyagent sessions reset claude`.
+
 ## Commands
 
 | Command | What it does |
@@ -117,6 +148,7 @@ lmstudio_url = "http://127.0.0.1:1234"
 | `heyagent voices --play` | Hear every voice. `heyagent voices --play bm_george af_heart` for a few |
 | `heyagent say "hello" --voice bm_george` | Speak any text |
 | `heyagent models claude opus` | Pick the model an agent runs on. Without the last word it lists them. See [Models](#models) |
+| `heyagent permissions claude read-only` | Pick what an agent may do. Without the last word it lists the modes. See [Permissions](#permissions) |
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
 | `heyagent doctor` | Check everything is installed |
@@ -144,6 +176,7 @@ The HeyAgent bubble shows what is going on (sleeping, listening, hearing you, th
 | `Ctrl+E` | End the call |
 | `Ctrl+O` | Pick a voice for the selected agent (Enter previews, S saves) |
 | `F3` | Pick the model for the selected agent, local ones too |
+| `F4` | Pick what the selected agent may do: ask for approval, read-only or approve all |
 | `Ctrl+N` | Start a fresh session for the selected agent |
 | `Ctrl+B` | Open the floating bubble, or close it |
 | `F2` | Mute the microphone |
@@ -170,7 +203,7 @@ Name another agent and the one you're talking to can put it to work: "Hey Claude
 
 - **They never talk out loud to each other.** What they write is on screen, in the TUI and in the log. You hear the first line and the final result, from the agent you're talking to.
 - **They can't get stuck in a loop.** Only something you say starts it. Only the agent you talk to can send messages; the others just answer. Each request has at most 6 messages and 20 minutes, and saying the same thing twice ends it. Then the agent has to stop and tell you where things stand.
-- **You stay in charge.** `Esc` or "bye" stops all of them. What you say while they work goes first. Claude Code still asks for your OK before it runs or changes something, also when another agent asked for it (unless you said "always" in this call). The other CLIs follow their own permission settings, as always.
+- **You stay in charge.** `Esc` or "bye" stops all of them. What you say while they work goes first. Claude Code still asks for your OK before it runs or changes something, also when another agent asked for it (unless you said "always" in this call). The others keep to the permission you gave each of them.
 - **They know what the other did.** Say "Hey Codex, check what Claude just did" and Codex gets Claude's last request, steps and reply along with your question.
 - **Only the agents you name.** What the agents write to each other goes to those agents' AI services. An agent that you pay per use (`type = "anthropic"`) never joins unless you name it.
 
@@ -410,13 +443,15 @@ wake_words = ["jarvis"]
 voice = "bm_george"
 ```
 
-### Permissions and voice approvals
+### Voice approvals
+
+This is what happens until you pick a mode under [Permissions](#permissions).
 
 **Claude Code** asks you by voice before it runs commands, edits or writes files, searches the web, fetches web pages or uses MCP tools (`approvals = "voice"`, the default). HeyAgent does this with a Claude Code `PreToolUse` hook that it passes with `--settings`, so your own settings and hooks still apply. It needs Claude Code 2.1.139 or newer (`claude update`). Harmless commands like `git status` or `ls` don't ask. If the HeyAgent daemon isn't running, the hook stays out of the way. Turn it off with `approvals = "off"` under `[general]` or per agent, and change how long it waits for your answer with `approval_timeout` (seconds, default 90; no answer counts as "no"). Answer by voice, with the Y / A / N keys on the card, or by typing in the message box: "yes" or "yes always" approves, anything else says no and passes your words on to the agent.
 
 **Cline, Copilot, Qwen Code, Droid, Oh My Pi, Hermes Agent and Pi** ask the same way, about whatever they themselves would ask you in a terminal. Pi never asks by itself, so HeyAgent adds the question for everything but reading and searching. With `approvals = "off"`, Cline and Pi go ahead without asking, and the others may only do what their own settings allow.
 
-**Codex, Gemini, OpenCode, Kilo Code, OpenClaw and DeepSeek Harness** follow their own permission settings. By default Codex and Gemini only do what those already allow (reading, mostly). To let an agent edit files or run commands by voice, pass its usual flags in `extra_args`, for example `["--full-auto"]` for Codex, `["--approval-mode", "auto_edit"]` for Gemini or `["--auto"]` for OpenCode (for Claude Code without the questions: `["--permission-mode", "acceptEdits"]`). Only do this in folders you're happy for it to change.
+**Codex, Gemini, OpenCode, Kilo Code, OpenClaw and DeepSeek Harness** follow their own permission settings. By default Codex and Gemini only do what those already allow (reading, mostly). To let an agent edit files or run commands by voice, pick another mode, or pass its usual flags in `extra_args`, for example `["--full-auto"]` for Codex, `["--approval-mode", "auto_edit"]` for Gemini or `["--auto"]` for OpenCode (for Claude Code without the questions: `["--permission-mode", "acceptEdits"]`). Only do this in folders you're happy for it to change.
 
 ### Always-on wake word models (optional)
 

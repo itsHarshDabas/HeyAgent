@@ -7,18 +7,80 @@ import os
 import re
 from typing import Any
 
+from heyagent.agents.acp import AcpAgent
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
 from heyagent.models import LOCAL_LABELS, Model, server_token, server_url
+from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY
 from heyagent.prompts import first_turn_wrapper
 
 
-class OpenCodeAgent(CliAgent):
+# What its agents may do, the last rule that fits wins. Files with secrets in them stay as careful as they
+# are by default.
+_LOOKING = {"read": {"*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"}, "grep": "allow",
+            "glob": "allow", "list": "allow", "todowrite": "allow", "todoread": "allow"}
+RULES = {
+    ASK: {"*": "ask", **_LOOKING},
+    READ_ONLY: {"*": "deny", **_LOOKING, "websearch": "allow"},
+}
+# An agent of our own, because the rules of the one you use would be added after ours.
+AGENT = {ASK: "heyagent-ask", READ_ONLY: "heyagent-read-only"}
+
+
+class _Settings:
+    """The settings for one run, on top of your own files."""
+
+    config_env = "OPENCODE_CONFIG_CONTENT"
+
+    def extra_env(self) -> dict[str, str]:
+        server, name = self.local  # type: ignore[attr-defined]
+        mode = self.permission  # type: ignore[attr-defined]
+        if not server and mode not in RULES:
+            return {}
+        try:
+            config = json.loads(os.environ.get(self.config_env) or "{}")
+        except ValueError:
+            config = {}
+        config = config if isinstance(config, dict) else {}
+        if server:
+            config.setdefault("provider", {})[server] = {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": LOCAL_LABELS[server],
+                "options": {"baseURL": f"{server_url(server, self.cfg.get('local_models'))}/v1",  # type: ignore[attr-defined]
+                            "apiKey": server_token(server)},
+                "models": {name: {"name": name}},
+            }
+        if mode in RULES:
+            config.setdefault("agent", {})[AGENT[mode]] = {"mode": "primary", "permission": RULES[mode]}
+            config["permission"] = RULES[mode]  # for the helpers it starts
+        return {self.config_env: json.dumps(config)}
+
+
+class OpenCodeAsking(_Settings, AcpAgent):
+    default_command = "opencode"
+    acp_args = ("acp",)
+    local_sessions_apart = False
+    permission_flags = ("--agent",)
+    permission_switches = ("--auto",)
+    sign_in = "Run `opencode auth login` in a terminal."
+    acp_modes = {ASK: AGENT[ASK]}
+
+    def local_value(self, server: str, name: str) -> str:
+        return f"{server}/{name}"
+
+
+class OpenCodeAgent(_Settings, CliAgent):
     type_name = "opencode"
     default_command = "opencode"
+    usual_permission = (OWN, OWN)
+    permission_switches = ("--auto",)
+    permission_notes = {READ_ONLY: "Reads and searches files. It can't run any command then, not even git status",
+                        APPROVE_ALL: "Does everything without asking, except what you denied in its settings"}
+    asks_through: type[CliAgent] = OpenCodeAsking
     chunk_joiner = ""  # text parts arrive as increments
     local_servers = ("ollama", "lmstudio")
-    config_env = "OPENCODE_CONFIG_CONTENT"  # settings for one run, on top of your own files
+    usual_agent = "build"  # the one it uses when you name none
+    _own_agent = ""  # the one you named in its settings, once we looked
     _back_to = ""  # the model to return to after another one was picked
     waits_for_prompt = True
 
@@ -29,29 +91,29 @@ class OpenCodeAgent(CliAgent):
         model = f"{server}/{name}" if server else self.model or (self._back_to if session_id else "")
         if model:
             args += ["--model", model]
-        if self.cfg.get("agent"):
+        if self.permission == READ_ONLY:
+            args += ["--agent", AGENT[READ_ONLY]]
+        elif self.cfg.get("agent"):
             args += ["--agent", self.cfg["agent"]]
+        elif session_id and self.sessions.info(self.session_key).get("permission"):
+            args += ["--agent", self._agent_before()]  # it would stay on ours
+        if self.permission == APPROVE_ALL:
+            args.append("--auto")
         if session_id:
             args += ["--session", session_id]
         return args
 
-    def extra_env(self) -> dict[str, str]:
-        server, name = self.local
-        if not server:
-            return {}
+    def _agent_before(self) -> str:
+        if not self._own_agent:
+            self._own_agent = str(self._settings().get("default_agent") or self.usual_agent)
+        return self._own_agent
+
+    def _settings(self) -> dict[str, Any]:
         try:
-            config = json.loads(os.environ.get(self.config_env) or "{}")
+            found = json.loads(self.query("debug", "config") or "{}")
         except ValueError:
-            config = {}
-        config = config if isinstance(config, dict) else {}
-        config.setdefault("provider", {})[server] = {
-            "npm": "@ai-sdk/openai-compatible",
-            "name": LOCAL_LABELS[server],
-            "options": {"baseURL": f"{server_url(server, self.cfg.get('local_models'))}/v1",
-                        "apiKey": server_token(server)},
-            "models": {name: {"name": name}},
-        }
-        return {self.config_env: json.dumps(config)}
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def own_models(self) -> list[Model]:
         found = []
@@ -67,10 +129,7 @@ class OpenCodeAgent(CliAgent):
         self._back_to = ""
         if model or self.cfg.get("model") or not self.session_id:
             return ""
-        try:
-            self._back_to = str(json.loads(self.query("debug", "config") or "{}").get("model") or "")
-        except (ValueError, AttributeError):
-            pass
+        self._back_to = str(self._settings().get("model") or "")
         if self._back_to:
             return ""
         self.new_session()
@@ -101,9 +160,17 @@ class OpenCodeAgent(CliAgent):
         return None
 
 
+class KiloAsking(OpenCodeAsking):
+    default_command = "kilo"
+    config_env = "KILO_CONFIG_CONTENT"
+    sign_in = "Run `kilo auth login` in a terminal."
+
+
 class KiloAgent(OpenCodeAgent):
     """Kilo Code CLI (`kilo run --format json`). It is built on OpenCode and speaks the same way."""
 
     type_name = "kilo"
+    asks_through = KiloAsking
+    usual_agent = "code"
     default_command = "kilo"
     config_env = "KILO_CONFIG_CONTENT"

@@ -3,27 +3,76 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
+from heyagent import paths
+from heyagent.agents.acp import AcpAgent
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
+from heyagent.approve import READ_ONLY_REASON
 from heyagent.models import Model
+from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY
 from heyagent.prompts import first_turn_wrapper
+
+
+# For Gemini CLI's policy engine, in the tier that wins over your own settings. Its own read-only mode,
+# "plan", is not enough here: without a terminal it may leave that mode by itself.
+READ_ONLY_POLICY = f"""# Written by HeyAgent. It is used only when you pick read-only there.
+[[rule]]
+toolName = "*"
+decision = "deny"
+priority = 900
+denyMessage = {json.dumps(READ_ONLY_REASON)}
+
+[[rule]]
+toolName = ["read_file", "read_many_files", "list_directory", "glob", "grep_search", "google_web_search", "write_todos"]
+decision = "allow"
+priority = 950
+"""
+
+
+class GeminiAsking(AcpAgent):
+    default_command = "gemini"
+    local_sessions_apart = False
+    sign_in = "Run `gemini` in a terminal and sign in."
+    permission_flags = ("--approval-mode", "--allowed-tools")
+    permission_switches = ("--yolo", "-y")
+    acp_modes = {ASK: "default"}
+
+    def build_args(self, session_id: str | None) -> list[str]:
+        return ["--acp", *(["--model", self.model] if self.model else [])]
 
 
 class GeminiAgent(CliAgent):
     type_name = "gemini"
     default_command = "gemini"
     chunk_joiner = ""
+    usual_permission = (OWN, OWN)
+    permission_flags = GeminiAsking.permission_flags
+    permission_switches = GeminiAsking.permission_switches
+    permission_notes = {READ_ONLY: "Reads and searches files. It can't run any command then, not even git status"}
+    asks_through = GeminiAsking
 
     def build_args(self, session_id: str | None) -> list[str]:
         # Piped stdin puts Gemini CLI in headless mode; the prompt arrives on stdin.
         args = ["--output-format", "stream-json"]
+        if self.permission == READ_ONLY:
+            args += ["--approval-mode", "default", "--admin-policy", str(self.read_only_file())]
+        elif self.permission == APPROVE_ALL:
+            args += ["--approval-mode", "yolo"]
         if self.model:
             args += ["--model", self.model]
         if session_id:
             args += ["--resume", session_id]
         return args
+
+    @staticmethod
+    def read_only_file() -> Path:
+        f = paths.data_dir() / "gemini-read-only.toml"
+        if not f.exists() or f.read_text(encoding="utf-8") != READ_ONLY_POLICY:
+            f.write_text(READ_ONLY_POLICY, encoding="utf-8")
+        return f
 
     def own_models(self) -> list[Model]:
         # The option, not `gemini models`: an older version would take those words as a message.
