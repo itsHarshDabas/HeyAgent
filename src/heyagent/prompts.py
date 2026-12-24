@@ -10,7 +10,8 @@ VOICE_CALL_PROMPT = (
     "Do not read out file paths, long identifiers, URLs, or code; describe them briefly instead "
     "(for example 'I updated the config loader' rather than a path). "
     "If a task takes real work, you may do it with your tools, then give a brief spoken summary of what you did. "
-    "Before a long task, say one short line such as 'Sure, give me a moment.' "
+    "Start with the answer itself. Never announce that you are about to answer or look something up "
+    "('One sec', 'Let me check', 'Give me a moment'): HeyAgent says that for you when it takes long. "
     "Ask a short clarifying question when the request is ambiguous. "
     "Do not say you are an AI text model or that you cannot hear; just carry the conversation."
 )

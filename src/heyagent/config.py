@@ -22,8 +22,9 @@ DEFAULTS: dict[str, Any] = {
         "end_phrases": ["bye", "goodbye", "that's all", "thats all", "stop listening", "hang up", "thank you bye"],
         # Interrupt the agent's voice by talking over it (works best with headphones).
         "barge_in": True,
-        # Say a short filler ("One sec.") when the agent takes longer than this to answer. 0 disables.
-        "thinking_filler_after": 2.5,
+        # Say a short filler ("One sec.") when the agent takes longer than this to answer, in seconds. A
+        # reply that comes sooner is spoken without one. 0 disables.
+        "thinking_filler_after": 6.0,
         "thinking_fillers": ["One sec.", "Let me check.", "Give me a moment."],
         "chimes": True,
         # Ask out loud before an agent runs commands or edits files ("voice") or leave it to the

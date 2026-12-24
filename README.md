@@ -339,7 +339,7 @@ If you want more: a smaller `silence_ms` ends your turn sooner (but cuts you off
 default_agent = "claude"
 conversation_timeout = 12.0   # seconds of quiet before the call ends
 barge_in = true               # talk over the agent to interrupt (best with headphones)
-thinking_filler_after = 2.5   # say "One sec." if the agent is slow; 0 to disable
+thinking_filler_after = 6.0   # say "One sec." if there is no answer after 6 seconds; 0 to disable
 keep_ready = true             # start agents early and keep Claude Code open during a call
 preload = true                # load the speech models at the start, not when you first speak
 
