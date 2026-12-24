@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from heyagent import config as config_mod
-from heyagent import paths, web
+from heyagent import paths, tray, web
 from heyagent.control import ControlServer, daemon_running
 from heyagent.engine import Engine
 from heyagent.events import EventBus
@@ -55,6 +55,7 @@ def run_foreground(cfg_path: str | None = None, quiet: bool = False) -> int:
     server = ControlServer(bus, engine.command, engine.snapshot, int(cfg["general"].get("control_port", 47821)))
     page = web.serve(cfg, bus, engine)  # first, so that it is up once the control channel answers
     server.start()
+    icon = tray.serve(cfg, bus, engine, cfg_path, has_web=page is not None)
 
     def _stop(*_: Any) -> None:
         engine.stop()
@@ -65,6 +66,8 @@ def run_foreground(cfg_path: str | None = None, quiet: bool = False) -> int:
     try:
         engine.run()
     finally:
+        if icon:
+            icon.close()
         if page:
             page.close()
         server.close()

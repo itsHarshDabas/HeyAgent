@@ -118,6 +118,10 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "port": 4392,  # H-E-Y-A on a phone's keypad
     },
+    "tray": {
+        # The HeyAgent icon next to the clock on Windows, there for as long as HeyAgent runs.
+        "enabled": True,
+    },
     # Let Claude Code read the screen and use your apps with its own cursor, through Cua Driver
     # (free, open source: https://github.com/trycua/cua). Off by default. Needs approvals = "voice":
     # looking is free, every click / keystroke is asked out loud first.
