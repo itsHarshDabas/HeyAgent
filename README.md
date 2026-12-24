@@ -217,6 +217,17 @@ size = 60
 
 The keys need both Ctrl and Alt, so they don't fire while you type. Windows needs nothing extra for them; on macOS, allow your terminal (or Python) under Privacy & Security > Accessibility the first time. On Linux they need X11; on Wayland, scroll on the bubble instead. To open it at login on Windows, add a second startup shortcut with `pythonw -m heyagent bubble`.
 
+## The icon next to the clock (Windows)
+
+While HeyAgent runs, its icon is in the notification area, behind the small `^` arrow next to the clock. It is there even when no HeyAgent window is open, and it goes away when HeyAgent stops. Rest the mouse on it to see what is going on ("Claude Code is thinking"), and click it to open the terminal, the web page or the bubble, mute the microphone, or stop HeyAgent.
+
+Windows puts new icons behind the arrow. To always see it, drag it from there onto the taskbar. To turn it off:
+
+```toml
+[tray]
+enabled = false
+```
+
 ## The web page
 
 HeyAgent in your browser, at **http://127.0.0.1:4392** (4392 is H-E-Y-A on a phone's keypad). The bubble fills the room, and the room takes the color of the agent you're talking to. It ripples with your voice, swirls while the agent thinks and pops when you hang up, and what the agent says lights up word by word. The conversation sits next to it, with every step, and you can type there too. When an agent needs your OK, the whole page turns amber.
