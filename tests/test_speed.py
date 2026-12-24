@@ -321,3 +321,43 @@ def test_streamed_text_after_a_message_to_an_agent_is_for_the_user_again():
     out += "".join(reply.feed(c) for c in "My part is done.") + reply.finish()
     assert out == "Asking.\nMy part is done."
     assert reply.shown == "Asking. My part is done." and [x.text for x in reply.letters] == ["Look"]
+
+
+# ------------------------------------------------------------------ "one sec" only when it is slow
+def fillers(monkeypatch, tmp_path, fake_cli, after, answer_when):
+    """What is played when the agent answers once `answer_when(tts)` is true."""
+    engine, bus, tts = make_engine(monkeypatch, tmp_path, fake_cli)
+    engine.cfg["general"].update(thinking_filler_after=after, thinking_fillers=["One sec."])
+    engine.active, engine.state = "claude", "thinking"
+    played = []
+    bus.subscribe(lambda e: played.append(e["text"]) if e["type"] == "speaking" else None)
+
+    def ask(text, on_chunk, on_activity):
+        assert wait(lambda: answer_when(tts, played))
+        on_chunk("Here it is.")
+        return "Here it is."
+
+    synth = tts.synth
+
+    def slow(text, voice=None):
+        out = synth(text, voice)
+        time.sleep(0.3 if text == "One sec." else 0)
+        return out
+    tts.synth = slow
+    engine._run_turn(SimpleNamespace(name="claude", label="Claude", session_id="s", ask=ask), "go")
+    assert wait(lambda: "Here it is." in played and not engine.speaker.busy)
+    time.sleep(0.4)
+    return played
+
+
+def test_a_quick_reply_has_no_filler(monkeypatch, tmp_path, fake_cli):
+    assert fillers(monkeypatch, tmp_path, fake_cli, 0.3, lambda tts, played: True) == ["Here it is."]
+
+
+def test_a_filler_overtaken_by_the_reply_is_not_played(monkeypatch, tmp_path, fake_cli):
+    in_the_making = lambda tts, played: tts.spoken  # noqa: E731
+    assert fillers(monkeypatch, tmp_path, fake_cli, 0.05, in_the_making) == ["Here it is."]
+
+
+def test_a_slow_reply_still_gets_one(monkeypatch, tmp_path, fake_cli):
+    assert fillers(monkeypatch, tmp_path, fake_cli, 0.05, lambda tts, played: played) == ["One sec.", "Here it is."]
