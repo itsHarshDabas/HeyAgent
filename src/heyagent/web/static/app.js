@@ -113,6 +113,10 @@ function showAgents() {
   put($("voice-now"), voiceName(who.voice));
   put($("model-now"), who.model_name || "Default model");
   $("open-models").disabled = !call.connected;
+  put($("permission-now"), who.permission_name);
+  $("open-permissions").hidden = !who.permissions?.length;
+  $("open-permissions").disabled = !call.connected;
+  $("open-permissions").classList.toggle("free", who.permission === "approve-all");
   $("open-voices").hidden = !Object.keys(call.voices).length;
   $("sheet").style.setProperty("--agent", who.color);
   document.body.style.setProperty("--agent", who.color);
@@ -415,6 +419,27 @@ $("models").onkeydown = (e) => {
   }
 };
 
+// ------------------------------------------------------------------ permissions
+$("open-permissions").onclick = openPermissions;
+function openPermissions() {
+  const who = call.agent();
+  if (!who.permissions?.length || !call.connected) return;
+  $("permissions-title").textContent = `What ${who.label} may do`;
+  $("permission-list").replaceChildren(
+    ...who.permissions.map((p) => {
+      const b = el("button", { type: "button", disabled: !p.available }, el("b", { textContent: p.label }), el("span", { textContent: p.available ? p.about : `Not possible. ${p.about}` }));
+      b.setAttribute("aria-pressed", String(p.id === who.permission));
+      b.onclick = () => {
+        if (p.id !== who.permission) send({ cmd: "set_permission", agent: who.name, mode: p.id });
+        $("permissions").close();
+      };
+      return b;
+    }),
+  );
+  $("permissions").showModal();
+  $("permission-list").querySelector('[aria-pressed="true"]')?.focus();
+}
+
 // ------------------------------------------------------------------ help
 const SAY = () => [
   [`“${wakePhrase(call.agent())}, run the tests”`, "starts a call"],
@@ -431,6 +456,7 @@ const KEYS = [
   ["E", "hang up"],
   ["1 to 9", "switch agent"],
   ["S", "switch the model"],
+  ["P", "change what it may do"],
   ["V", "pick a voice"],
   ["/", "write a message"],
   ["Y  A  N", "allow, always, deny"],
@@ -486,6 +512,7 @@ addEventListener("keydown", (e) => {
   else if (key === "e") $("hangup").click();
   else if (key === "v") openVoices();
   else if (key === "s") openModels();
+  else if (key === "p") openPermissions();
   else if (key === "/") box.focus();
   else if (key === "?") openHelp();
   else if (/^[1-9]$/.test(key)) call.agents[key - 1] && pick(call.agents[key - 1].name);

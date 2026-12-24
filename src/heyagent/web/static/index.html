@@ -57,6 +57,7 @@
   <header>
     <h2 id="who"></h2>
     <button class="pill" id="open-models" title="Pick a model (S)"><svg><use href="#i-model"/></svg><span id="model-now"></span></button>
+    <button class="pill" id="open-permissions" title="What it may do (P)"><svg><use href="#i-permission"/></svg><span id="permission-now"></span></button>
     <button class="pill" id="open-voices" title="Pick a voice (V)"><svg><use href="#i-voice"/></svg><span id="voice-now"></span></button>
     <button class="pill" id="new-session" title="Forget this conversation and start fresh"><svg><use href="#i-new"/></svg><span>New session</span></button>
   </header>
@@ -89,6 +90,16 @@
     <input id="model-search" type="search" aria-label="Search models" placeholder="Search, or type the name of a model" autocomplete="off" spellcheck="false">
     <div id="model-list" role="group" aria-labelledby="models-title"></div>
     <p id="model-note" role="status"></p>
+  </form>
+</dialog>
+
+<dialog id="permissions" aria-labelledby="permissions-title">
+  <form method="dialog">
+    <header>
+      <h2 id="permissions-title"></h2>
+      <button class="plain" value="close" aria-label="Close"><svg><use href="#i-cross"/></svg></button>
+    </header>
+    <div id="permission-list" role="group" aria-labelledby="permissions-title"></div>
   </form>
 </dialog>
 

@@ -7,6 +7,7 @@ import json
 from heyagent import paths
 from heyagent.agents.acp import AcpAgent
 from heyagent.models import server_token, server_url, split_local
+from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY
 
 BOTH = ("ollama", "lmstudio")
 
@@ -26,6 +27,14 @@ class CopilotAgent(LocalAcpAgent):
     type_name = "copilot"
     default_command = "copilot"
     sign_in = "Run `copilot login` in a terminal."
+    permission_flags = ("--allow-tool", "--deny-tool", "--allow-url")
+    permission_switches = ("--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo",
+                           "--assisted-approval")
+    permission_notes = {READ_ONLY: "Reads files. It can't run any command then, not even git status"}
+
+    def build_args(self, session_id: str | None) -> list[str]:
+        # These win over everything it was allowed before, also over what you allowed for one folder.
+        return ["--acp", *(["--deny-tool=shell", "--deny-tool=write"] if self.permission == READ_ONLY else [])]
 
     def extra_env(self) -> dict[str, str]:
         url, key, name = self.server()
@@ -37,6 +46,10 @@ class QwenAgent(LocalAcpAgent):
     type_name = "qwen"
     default_command = "qwen"
     sign_in = "Run `qwen` in a terminal and pick how to sign in."
+    permission_flags = ("--approval-mode",)
+    permission_switches = ("--yolo", "-y")
+    # Left alone it uses "auto", where a model decides which questions you get to hear.
+    acp_modes = {ASK: "default", READ_ONLY: "plan", APPROVE_ALL: "yolo"}
 
     def build_args(self, session_id: str | None) -> list[str]:
         url, _, name = self.server()
@@ -54,6 +67,9 @@ class DroidAgent(LocalAcpAgent):
     type_name = "droid"
     default_command = "droid"
     acp_args = ("exec", "--output-format", "acp")
+    permission_flags = ("--auto",)
+    permission_switches = ("--skip-permissions-unsafe",)
+    permission_notes = {READ_ONLY: "Uses Droid's own read-only level, and says no when Droid asks for more"}
     sign_in = "Run `droid` in a terminal and sign in, or set FACTORY_API_KEY."
 
     def build_args(self, session_id: str | None) -> list[str]:
@@ -78,6 +94,12 @@ class OhMyPiAgent(LocalAcpAgent):
     default_command = "omp"
     acp_args = ("acp",)
     sign_in = "Run `omp` in a terminal and use /login."
+    permission_flags = ("--approval-mode", "--tools")
+    permission_switches = ("--auto-approve", "--no-tools")
+
+    def build_args(self, session_id: str | None) -> list[str]:
+        # Left alone it writes files without asking.
+        return ["acp", *(["--approval-mode=always-ask"] if self.permission in (ASK, READ_ONLY) else [])]
 
     def extra_env(self) -> dict[str, str]:
         url, key, _ = self.server()
@@ -94,6 +116,9 @@ class HermesAgent(LocalAcpAgent):
     default_command = "hermes"
     acp_args = ("acp",)
     sign_in = "Run `hermes setup` in a terminal."
+    permission_notes = {ASK: "Asks about edits and commands it finds dangerous. Other commands just run"}
+    permission_missing = {READ_ONLY: "Hermes runs most commands without asking, so nobody could hold it to that"}
+    acp_modes = {ASK: "default", APPROVE_ALL: "dont_ask"}
 
     def extra_env(self) -> dict[str, str]:
         # Its LM Studio connection is a plain OpenAI-style one, so Ollama is reached the same way.
@@ -108,6 +133,8 @@ class DeepSeekHarnessAgent(LocalAcpAgent):
     type_name = "dsh"
     default_command = "dsh"
     acp_args = ("--profile", "acp")
+    usual_permission = (OWN, OWN)
+    permission_sticks = True
     sign_in = "Run `dsh web` and sign in on its Models page, or set DEEPSEEK_API_KEY."
 
     def build_args(self, session_id: str | None) -> list[str]:
@@ -127,7 +154,9 @@ class DeepSeekHarnessAgent(LocalAcpAgent):
 
     def extra_env(self) -> dict[str, str]:
         url, key, _ = self.server()
-        return {"HEYAGENT_LOCAL_KEY": key} if url else {}
+        env = {"HEYAGENT_LOCAL_KEY": key} if url else {}
+        level = {ASK: "read-only", READ_ONLY: "read-only", APPROVE_ALL: "danger-full-access"}.get(self.permission)
+        return {**env, "DSH_PERMISSION_MODE": level} if level else env
 
     def local_value(self, server: str, name: str) -> str:
         return json.dumps(["heyagent", name], separators=(",", ":"))

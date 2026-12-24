@@ -61,6 +61,24 @@ def needs_approval(data: dict[str, Any]) -> bool:
     return True
 
 
+READ_ONLY_REASON = ("The user has put you in read-only mode: you can look at things, not change them. Don't try another "
+                    "way. Tell them what you would do, and that they can change the permission in HeyAgent.")
+# What Claude Code may still use in read-only mode, besides commands that only look. Everything else is
+# refused, also a tool that doesn't exist yet. Web pages are too: an address can carry your files away.
+READING_TOOLS = {"Read", "Glob", "Grep", "LS", "LSP", "NotebookRead", "WebSearch", "TodoWrite", "TaskCreate", "TaskGet",
+                 "TaskList", "TaskUpdate", "TaskOutput", "BashOutput", "ToolSearch", "Skill", "EnterPlanMode",
+                 "ListMcpResourcesTool"}
+
+
+def only_reads(data: dict[str, Any]) -> bool:
+    tool, inp = str(data.get("tool_name", "")), data.get("tool_input") or {}
+    if tool in ("Bash", "PowerShell"):
+        return only_looks(str(inp.get("command", "")), tool)
+    if tool in ("Agent", "Task"):  # its helpers come through here too, unless they work somewhere else
+        return not inp.get("isolation")
+    return tool in READING_TOOLS
+
+
 def _output(decision: str, reason: str) -> dict[str, Any]:
     return {
         "hookSpecificOutput": {
@@ -128,6 +146,14 @@ def main(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
     except ValueError:
         timeout = 90.0
     tool = str(data.get("tool_name", ""))
+    if os.environ.get("HEYAGENT_READ_ONLY"):
+        if not only_reads(data):
+            stdout.write(json.dumps(_output("deny", READ_ONLY_REASON)))
+            stdout.flush()
+        elif tool == "WebSearch":  # print mode would refuse it unasked
+            stdout.write(json.dumps(_output("allow", "Searching changes nothing")))
+            stdout.flush()
+        return 0
     if computer.is_computer_tool(tool) and data.get("permission_mode") != "bypassPermissions":
         tool_input = data.get("tool_input") or {}
         kind = computer.classify(tool, tool_input)

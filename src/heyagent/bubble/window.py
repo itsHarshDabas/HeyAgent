@@ -1011,6 +1011,8 @@ class Bubble(QWidget):
             self._model_menu = self._submenu(menu, "Model")
             self._fill_models(self._model_menu)
             self.link.send([{"cmd": "models", "agent": m.focus}])
+            self._fill_permissions(self._submenu(menu, "Permission"))
+            menu.addAction("New session", lambda: self.link.send(m.new_session()))
             menu.addSeparator()
         if m.connected:
             names = {"mute": "Mute", "unmute": "Unmute", "stop": "Stop", "hangup": "End call"}
@@ -1066,6 +1068,18 @@ class Bubble(QWidget):
                     [{"cmd": "set_model", "agent": agent, "model": i}]))
         if agent not in m.models or m.models[agent].get("loading"):
             menu.addAction("Looking for more…").setEnabled(False)
+
+    def _fill_permissions(self, menu: QMenu) -> None:
+        """What the agent in use may do. What it can't promise is there too, but can't be picked."""
+        m = self.model
+        menu.setToolTipsVisible(True)
+        for mode in m.info().get("permissions") or []:
+            act = menu.addAction(mode["label"] if mode["available"] else f"{mode['label']} (not possible)")
+            act.setToolTip(mode["about"])
+            act.setCheckable(True)
+            act.setChecked(mode["id"] == m.info().get("permission"))
+            act.setEnabled(mode["available"])
+            act.triggered.connect(lambda _=False, i=mode["id"]: self.link.send(m.permit(i)))
 
     def closeEvent(self, ev) -> None:  # noqa: ANN001
         self.timer.stop()

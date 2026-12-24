@@ -18,8 +18,10 @@ from textual.widgets import Input, Label, ListItem, ListView, Static
 
 from heyagent.agents.activity import as_request
 from heyagent.control import ControlClient, daemon_running
+from heyagent.permissions import APPROVE_ALL
 from heyagent.stage import QUIET
 from heyagent.tui_models import ModelScreen
+from heyagent.tui_permissions import PermissionScreen
 from heyagent.tui_widgets import (
     AMBER, BG, FAINT, GREEN, GREY, INSTALL, LINE, MUTED, PANEL, PANEL_2, RED, STAGE_ICONS, STATE_LABEL, TEXT,
     AgentClicked, AgentRow, AgentTab, ChatView, KeyBar, MessageBox, StageView, agent_color, chip, gradient, logo, meter,
@@ -281,6 +283,7 @@ class HelpScreen(ModalScreen[None]):
         ("Ctrl+Up / Ctrl+Down", "switch agent (or click one)"),
         ("F2", "mute the microphone"),
         ("F3", "pick the model it runs on, also from Ollama or LM Studio"),
+        ("F4", "ask for approval, read-only or approve all"),
         ("Ctrl+O", "pick a voice for the selected agent"),
         ("Ctrl+N", "start a new session with the agent"),
         ("Ctrl+B", "open or close the floating bubble"),
@@ -358,6 +361,7 @@ class HeyAgentApp(App):
         Binding("ctrl+down", "next_agent", "Next agent", show=False),
         Binding("ctrl+o", "voices", "Voices"),
         Binding("f3", "models", "Model"),
+        Binding("f4", "permission", "Permission"),
         Binding("ctrl+n", "new_session", "New session"),
         Binding("ctrl+r", "reconnect", "Reconnect", show=False),
         Binding("ctrl+b", "bubble", "Bubble"),
@@ -848,6 +852,9 @@ class HeyAgentApp(App):
             t.append_text(meter(self.level, color, 20))
         t.append("\nModel    ", style=FAINT)
         t.append(info.get("model_name") or "default", style=mix(MUTED, color, 0.5) if info.get("model") else MUTED)
+        if info.get("permission_name"):
+            t.append("\nAccess   ", style=FAINT)
+            t.append(info["permission_name"], style=AMBER if info.get("permission") == APPROVE_ALL else MUTED)
         sid = (info.get("session") or {}).get("session_id")
         t.append("\nSession  ", style=FAINT)
         t.append((sid if len(sid) <= 20 else sid[:19] + "…") if sid else "new", style=MUTED)
@@ -997,6 +1004,13 @@ class HeyAgentApp(App):
         self.push_screen(ModelScreen(self.selected, info.get("label", self.selected), info.get("model") or "",
                                      self._color_of(self.selected)))
         self.send({"cmd": "models", "agent": self.selected})
+
+    def action_permission(self) -> None:
+        if isinstance(self.screen, (PermissionScreen, ApprovalScreen)):
+            return
+        info = self._info(self.selected)
+        if info.get("permissions"):
+            self.push_screen(PermissionScreen(info, self._color_of(self.selected)))
 
     def action_reconnect(self) -> None:
         if self.connected or self._start is None:

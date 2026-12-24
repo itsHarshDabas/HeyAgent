@@ -24,6 +24,7 @@ from heyagent.agents.activity import as_request
 from heyagent.agents.base import MESSAGE_END
 from heyagent.events import EventBus
 from heyagent.models import as_dicts, short_name
+from heyagent.permissions import LABELS
 from heyagent.sessions import SessionStore
 from heyagent.speech.audio import Microphone, Player, Speaker, chime, pick, rescan_devices
 from heyagent.speech.early import EarlyTranscript
@@ -279,6 +280,9 @@ class Engine:
                     "session": self.sessions.info(a.session_key),
                     "model": a.model,
                     "model_name": short_name(a.model),
+                    "permission": a.permission,
+                    "permission_name": LABELS[a.permission],
+                    "permissions": a.permissions(),
                     "available": checks[n][0],
                     "detail": checks[n][1],
                 }
@@ -353,8 +357,7 @@ class Engine:
         elif c == "new_session":
             if agent in self.agents:
                 self.agents[agent].new_session()
-                self._told = {k: v for k, v in self._told.items() if k[0] != agent}  # it forgot
-                self._offered.pop(agent, None)
+                self._forgot(agent)
                 self.bus.emit("log", message=f"Started a fresh session for {self.agents[agent].label}")
                 self.bus.emit("snapshot", **self.snapshot())
         elif c == "preview_voice":
@@ -388,6 +391,9 @@ class Engine:
                 # Asking a CLI what it offers takes seconds, which the microphone can't wait for.
                 threading.Thread(target=self._list_models if c == "models" else self._set_model, daemon=True,
                                  name=c, args=(self.agents[agent], cmd)).start()
+        elif c == "set_permission":
+            if agent in self.agents:
+                self._set_permission(self.agents[agent], cmd)
         elif c == "say":
             self.speaker.say(cmd.get("text", ""), cmd.get("voice") or self.voice_for(agent))
         elif c == "turn_done":
@@ -445,6 +451,29 @@ class Engine:
         what = f"{agent.label} now uses {short_name(agent.model) if agent.model else 'its default model'}"
         self.bus.emit("log", message=" ".join(x for x in (f"{what}{' from its next turn on' if busy else ''}.", note) if x))
         self.bus.emit("snapshot", **self.snapshot())
+
+    def _set_permission(self, agent: Agent, cmd: dict[str, Any]) -> None:
+        from heyagent import config as config_mod
+
+        session = agent.session_id
+        try:
+            note = agent.pick_permission(cmd.get("mode") or "")
+        except ValueError as e:
+            self.bus.emit("error", message=str(e))
+            return
+        config_mod.save_pref(["agents", agent.name, "picked_permission"], agent.chosen_permission)
+        self._always.pop(agent.name, None)  # what you allowed for the call was under the other one
+        if session and not agent.session_id:
+            self._forgot(agent.name)
+        busy = self._turn_agent is agent
+        what = f"Permission for {agent.label}: {LABELS[agent.permission]}{' from its next turn on' if busy else ''}."
+        self.bus.emit("log", message=f"{what} {note}{'.' if note and not note.endswith('.') else ''}".strip())
+        self.bus.emit("snapshot", **self.snapshot())
+
+    def _forgot(self, agent: str) -> None:
+        """It has a new session, so it doesn't know what others told it before."""
+        self._told = {k: v for k, v in self._told.items() if k[0] != agent}
+        self._offered.pop(agent, None)
 
     def _remote_audio(self, cmd: dict[str, Any], agent: str) -> None:
         """Push-to-talk from the phone (HeyRemote): handled like speech from the PC mic, except no

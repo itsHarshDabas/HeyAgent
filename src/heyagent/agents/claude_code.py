@@ -11,9 +11,10 @@ from typing import Any
 
 from heyagent import computer, paths
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import MESSAGE_END, CliAgent
+from heyagent.agents.base import MESSAGE_END, AgentError, CliAgent
 from heyagent.agents.process import CliProcess
 from heyagent.models import Model, server_token, server_url
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 
 HOOK_ARGS_SINCE = (2, 1, 139)  # first Claude Code that starts a hook program without a shell
 
@@ -29,6 +30,8 @@ class ClaudeCodeAgent(CliAgent):
     local_sessions_apart = True  # the API refuses thinking that another server wrote into the session
     chunk_joiner = ""  # the text arrives in small pieces, so speaking can start with the first sentence
     keep_open = True
+    permission_flags = ("--permission-mode", "--permission-prompts", "--permission-prompt-tool")
+    permission_switches = ("--dangerously-skip-permissions",)
     _warned_old = False
     _say_default = False
 
@@ -36,7 +39,23 @@ class ClaudeCodeAgent(CliAgent):
     def computer_use(self) -> bool:
         """Screen reading + app control through Cua Driver. Only with voice approvals, so every click
         and keystroke is asked out loud first."""
-        return computer.enabled(self.cfg.get("computer_use")) and self.cfg.get("approvals", "voice") == "voice"
+        return computer.enabled(self.cfg.get("computer_use")) and self.asks
+
+    def own_rules(self) -> bool:
+        return super().own_rules() or self._own_settings("permissions", "defaultMode") in (
+            "acceptEdits", "auto", "bypassPermissions", "dontAsk")
+
+    @staticmethod
+    def _own_settings(*keys: str) -> Any:
+        """One value of your ~/.claude/settings.json."""
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+        try:
+            value = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
 
     def build_args(self, session_id: str | None) -> list[str]:
         prompt = self.prompt + (" " + computer.PROMPT if self.computer_use else "")
@@ -57,7 +76,13 @@ class ClaudeCodeAgent(CliAgent):
             args += ["--model", self.local[1] or self.model]
         if session_id:
             args += ["--resume", session_id]
-        if self.cfg.get("approvals", "voice") == "voice":
+        if self.chosen_permission:
+            # Said every time: your settings can have another one, and a conversation can remember one.
+            args += ["--permission-mode", "bypassPermissions" if self.permission == APPROVE_ALL else "default"]
+        if self.permission == READ_ONLY:
+            args += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit",
+                     "--settings", str(self.approval_settings_file(everything=True))]
+        elif self.asks:
             args += ["--settings", str(self.approval_settings_file())]
         if self.computer_use:
             args += ["--mcp-config", str(computer.write_mcp_config(self.cfg.get("computer_use"), paths.data_dir()))]
@@ -70,8 +95,8 @@ class ClaudeCodeAgent(CliAgent):
         ok, detail = super().check()
         cu = self.cfg.get("computer_use")
         if ok and computer.enabled(cu):
-            if self.cfg.get("approvals", "voice") != "voice":
-                detail += "; computer use is OFF because it needs approvals = \"voice\""
+            if not self.asks:
+                detail += "; computer use is OFF because it needs the permission \"ask\""
             elif computer.driver_path(cu):
                 detail += f"; computer use via {computer.driver_path(cu)}"
             else:
@@ -85,6 +110,8 @@ class ClaudeCodeAgent(CliAgent):
             # end in a turn of its own that nobody listens to.
             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         }
+        if self.permission == READ_ONLY:
+            env["HEYAGENT_READ_ONLY"] = "1"
         server, name = self.local
         if server:
             env |= {
@@ -107,12 +134,7 @@ class ClaudeCodeAgent(CliAgent):
     @staticmethod
     def _usual_model() -> str:
         """What Claude Code would start a new session with."""
-        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
-        try:
-            saved = json.loads((home / "settings.json").read_text(encoding="utf-8")).get("model")
-        except (OSError, ValueError, AttributeError):
-            saved = None
-        return os.environ.get("ANTHROPIC_MODEL") or str(saved or "default")
+        return os.environ.get("ANTHROPIC_MODEL") or str(ClaudeCodeAgent._own_settings("model") or "default")
 
     def model_changes(self, model: str) -> str:
         # A resumed session stays on the model it was saved with, so going back has to be said once.
@@ -134,8 +156,9 @@ class ClaudeCodeAgent(CliAgent):
             return False
 
     @staticmethod
-    def approval_settings_file() -> Path:
-        """A settings file that adds HeyAgent's voice-approval hook (merged with your own settings)."""
+    def approval_settings_file(everything: bool = False) -> Path:
+        """A settings file that adds HeyAgent's voice-approval hook (merged with your own settings). With
+        `everything` it sees every tool, also those that ask nobody."""
         from heyagent.approve import HOOK_MATCHER
 
         # "args" makes Claude Code start Python itself. As one shell command it failed on Windows
@@ -145,14 +168,14 @@ class ClaudeCodeAgent(CliAgent):
             "hooks": {
                 "PreToolUse": [
                     {
-                        "matcher": HOOK_MATCHER,
+                        "matcher": "*" if everything else HOOK_MATCHER,
                         "hooks": [{"type": "command", "command": Path(sys.executable).as_posix(),
                                    "args": ["-m", "heyagent.approve"], "timeout": 300}],
                     }
                 ]
             }
         }
-        f = paths.data_dir() / "claude-voice-approvals.json"
+        f = paths.data_dir() / ("claude-read-only.json" if everything else "claude-voice-approvals.json")
         text = json.dumps(settings, indent=2)
         if not f.exists() or f.read_text(encoding="utf-8") != text:
             f.write_text(text, encoding="utf-8")
@@ -164,7 +187,10 @@ class ClaudeCodeAgent(CliAgent):
             state["session_id"] = obj["session_id"]
         if kind == "system" and obj.get("subtype") == "init" and not self._warned_old:
             version = _version(obj.get("claude_code_version"))
-            if version and version < HOOK_ARGS_SINCE and self.cfg.get("approvals", "voice") == "voice":
+            old = bool(version) and version < HOOK_ARGS_SINCE
+            if old and self.permission == READ_ONLY:  # nobody would hold it back
+                raise AgentError("Claude Code is too old to keep to read-only. Update it with: claude update")
+            if old and self.asks:
                 self._warned_old = True
                 state["activity"]("Claude Code is too old to ask for approvals. Update it with: claude update")
         if kind == "stream_event" and not obj.get("parent_tool_use_id"):

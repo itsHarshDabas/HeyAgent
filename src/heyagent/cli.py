@@ -270,27 +270,72 @@ def cmd_models(args) -> int:
         from heyagent.models import clean_id
 
         clean_id(model)
-        client.send({"cmd": "set_model", "agent": agent.name, "model": model})
-        client.sock.settimeout(30)
-        try:
-            for ev in client.events():
-                if ev.get("replay"):
-                    continue
-                if ev.get("type") == "error":
-                    print(f"Error: {ev.get('message')}")
-                    return 1
-                if ev.get("type") == "log" and str(ev.get("message")).startswith(f"{agent.label} now uses"):
-                    print(ev["message"])
-                    return 0
-        except OSError:
-            pass
-        finally:
-            client.close()
-        print("Error: HeyAgent did not answer. Look at `heyagent status`.")
-        return 1
+        return _tell(client, {"cmd": "set_model", "agent": agent.name, "model": model}, f"{agent.label} now uses")
     note = agent.pick_model(model)
     config_mod.save_pref(["agents", agent.name, "picked_model"], agent.picked)
     print(" ".join(x for x in (f"{agent.label} now uses {agent.model or 'its default model'}.", note) if x))
+    return 0
+
+
+def _tell(client, command: dict, answer: str) -> int:
+    """Have the running HeyAgent do it, and print what it says: a message that starts with `answer`."""
+    client.send(command)
+    client.sock.settimeout(30)
+    try:
+        for ev in client.events():
+            if ev.get("replay"):
+                continue
+            if ev.get("type") == "error":
+                print(f"Error: {ev.get('message')}")
+                return 1
+            if ev.get("type") == "log" and str(ev.get("message")).startswith(answer):
+                print(ev["message"])
+                return 0
+    except OSError:
+        pass
+    finally:
+        client.close()
+    print("Error: HeyAgent did not answer. Look at `heyagent status`.")
+    return 1
+
+
+def cmd_permissions(args) -> int:
+    """What each agent may do without asking, or another mode for one."""
+    from heyagent.agents import build_agents
+    from heyagent.control import ControlClient
+    from heyagent.permissions import LABELS, clean_mode
+    from heyagent.sessions import SessionStore
+
+    agents = build_agents(_cfg(args), SessionStore())
+    if not args.agent:
+        for name, agent in agents.items():
+            print(f"  {name:<10} {LABELS[agent.permission]}")
+        print("\nSee what one can do with `heyagent permissions claude`, and pick with `heyagent permissions claude "
+              "read-only` (or ask, approve-all, default).")
+        return 0
+    agent = agents.get(args.agent)
+    if agent is None:
+        print(f"Unknown agent '{args.agent}'. Configured: {', '.join(agents)}")
+        return 2
+    if not args.mode:
+        for row in agent.permissions():
+            mark = "*" if row["id"] == agent.permission else " " if row["available"] else "-"
+            print(f"{mark} {row['id'] or 'default':<12} {'' if row['available'] else 'Not possible. '}{row['about']}")
+        return 0
+    try:
+        mode = clean_mode(args.mode)
+        note = agent.pick_permission(mode)  # says here already what can't be
+    except ValueError as e:
+        print(f"Error: {e}")
+        return 2
+    try:
+        client = ControlClient()
+    except (OSError, ValueError):
+        client = None
+    if client is not None and client.hello.get("version") == __version__:
+        return _tell(client, {"cmd": "set_permission", "agent": agent.name, "mode": mode}, f"Permission for {agent.label}")
+    config_mod.save_pref(["agents", agent.name, "picked_permission"], agent.chosen_permission)
+    print(" ".join(x for x in (f"Permission for {agent.label}: {LABELS[agent.permission]}.", note) if x))
     return 0
 
 
@@ -406,6 +451,10 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("agent", nargs="?")
     m.add_argument("model", nargs="?", help="a model from the list, or `default`")
 
+    pm = sub.add_parser("permissions", help="show or change what an agent may do without asking")
+    pm.add_argument("agent", nargs="?")
+    pm.add_argument("mode", nargs="?", help="ask, read-only, approve-all or default")
+
     sub.add_parser("devices", help="list audio devices")
 
     se = sub.add_parser("sessions", help="list, reset or set agent sessions")
@@ -423,6 +472,7 @@ COMMANDS = {
     "init": cmd_init, "run": cmd_run, "start": cmd_start, "stop": cmd_stop, "status": cmd_status,
     "tui": cmd_tui, "bubble": cmd_bubble, "web": cmd_web, "ask": cmd_ask, "say": cmd_say, "voices": cmd_voices,
     "models": cmd_models,
+    "permissions": cmd_permissions,
     "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
 }
 

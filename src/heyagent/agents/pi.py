@@ -14,7 +14,9 @@ from typing import Any
 from heyagent import paths
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
+from heyagent.approve import READ_ONLY_REASON
 from heyagent.models import Model, server_token, server_url
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 
 EXTENSION = r"""// Written by HeyAgent. It is used only when HeyAgent starts Pi.
 import { spawn } from "node:child_process";
@@ -49,9 +51,11 @@ export default function (pi) {
       }],
     });
   }
-  if (!process.env.HEYAGENT_ASK) return;
+  const readOnly = process.env.HEYAGENT_READ_ONLY;
+  if (!process.env.HEYAGENT_ASK && !readOnly) return;
   pi.on("tool_call", async (event) => {
     if (quiet.has(event.toolName)) return;
+    if (readOnly) return { block: true, reason: readOnly };
     const input = { ...event.input, file_path: event.input?.path };
     const answer = await ask({ tool_name: names[event.toolName] ?? event.toolName, tool_input: input });
     if (answer?.permissionDecision === "allow") return;
@@ -66,6 +70,8 @@ class PiAgent(CliAgent):
     default_command = "pi"
     chunk_joiner = ""
     local_servers = ("ollama", "lmstudio")
+    usual_permission = (ASK, APPROVE_ALL)  # by itself it never asks
+    permission_notes = {READ_ONLY: "Reads and searches files. It can't run any command then, not even git status"}
 
     def build_args(self, session_id: str | None) -> list[str]:
         self._sid = session_id or str(uuid.uuid4())
@@ -85,7 +91,9 @@ class PiAgent(CliAgent):
         if server:
             env = {"HEYAGENT_LOCAL_URL": f"{server_url(server, self.cfg.get('local_models'))}/v1",
                    "HEYAGENT_LOCAL_KEY": server_token(server), "HEYAGENT_LOCAL_MODEL": name}
-        if self.cfg.get("approvals", "voice") == "voice":
+        if self.permission == READ_ONLY:
+            env["HEYAGENT_READ_ONLY"] = READ_ONLY_REASON
+        elif self.permission == ASK:
             env |= {"HEYAGENT_ASK": json.dumps([sys.executable, "-m", "heyagent.approve"]),
                     "HEYAGENT_APPROVE_ALWAYS_ANSWERS": "1",
                     "HEYAGENT_APPROVAL_TIMEOUT": str(self.cfg.get("approval_timeout", 90))}

@@ -217,7 +217,8 @@ def test_where_each_agent_looks_for_a_local_model(tmp_path, servers):  # noqa: F
 @pytest.mark.parametrize("kind", ["copilot", "qwen", "droid", "omp", "hermes", "dsh"])
 def test_without_a_local_model_nothing_is_changed(tmp_path, kind):
     a = agent(kind, tmp_path)
-    assert a.build_args(None) == list(a.acp_args) and a.extra_env() == {}
+    asks = ["--approval-mode=always-ask"] if kind == "omp" else []  # left alone it writes files without a question
+    assert a.build_args(None) == [*a.acp_args, *asks] and a.extra_env() == {}
 
 
 def test_cline_on_a_local_model(tmp_path, servers):  # noqa: F811

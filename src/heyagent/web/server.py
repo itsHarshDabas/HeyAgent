@@ -94,6 +94,10 @@ PAGE_ICONS = {
     "model": '<rect x="6.5" y="6.5" width="11" height="11" rx="2.6" fill="none" stroke="{ink}" stroke-width="2.2"/>'
              '<path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3" fill="none" '
              'stroke="{ink}" stroke-width="2" stroke-linecap="round"/>',
+    # A shield.
+    "permission": '<path d="M12 3.2l7.2 2.6v5.4c0 4.6-2.9 7.9-7.2 9.6-4.3-1.7-7.2-5-7.2-9.6V5.8z" fill="none" '
+                  'stroke="{ink}" stroke-width="2.2" stroke-linejoin="round"/><path d="M8.9 11.8l2.3 2.3 4-4.2" '
+                  'fill="none" stroke="{ink}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
     "agent": '<circle cx="12" cy="12" r="5" fill="{ink}"/>',
 }
 

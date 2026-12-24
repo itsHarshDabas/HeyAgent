@@ -33,6 +33,7 @@ RED = "#f87171"
 
 # How long a passing note keeps the pill open, in seconds.
 SAID_S = 2.8  # what you just said
+NOTE_S = 4.0  # what you just changed in the menu
 ACTIVITY_S = 4.5  # what the agent just started doing
 ERROR_S = 9.0
 
@@ -386,6 +387,22 @@ class BubbleModel:
             "stop": [{"cmd": "stop", "cancel": self.effective_state == "thinking"}],
             "hangup": [{"cmd": "hangup"}],
         }[button]
+
+    def new_session(self) -> list[dict[str, Any]]:
+        self._note("New session", f"Your next message to {self.label()} starts fresh.")
+        return [{"cmd": "new_session", "agent": self.focus}]
+
+    def permit(self, mode: str) -> list[dict[str, Any]]:
+        """Change what the agent in use may do."""
+        if mode == self.info().get("permission"):
+            return []
+        about = next((p for p in self.info().get("permissions") or [] if p["id"] == mode), None)
+        if about:
+            self._note(f"{self.label()} · {about['label']}", f"{about['about']}.")
+        return [{"cmd": "set_permission", "agent": self.focus, "mode": mode}]
+
+    def _note(self, title: str, text: str) -> None:
+        self.said = (title.upper(), text, time.monotonic() + NOTE_S)
 
     def model_menu(self) -> list[tuple[str, list[tuple[str, str]]]]:
         """[(heading, [(model id, what to call it)])] for the agent in use. The default has no heading."""

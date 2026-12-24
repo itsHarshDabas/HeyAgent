@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterator
 
 from heyagent.agents.process import CliProcess
 from heyagent.models import LOCAL_LABELS, Model, clean_id, local_models, split_local
+from heyagent.permissions import ABOUT, APPROVE_ALL, ASK, LABELS, OWN, READ_ONLY, clean_mode
 from heyagent.proc import NO_WINDOW
 from heyagent.prompts import VOICE_CALL_PROMPT
 from heyagent.sessions import SessionStore
@@ -77,11 +78,21 @@ def without_flags(args: list[str], *flags: str) -> list[str]:
     return out
 
 
+def without_switches(args: list[str], *switches: str) -> list[str]:
+    """`args` without these options, which take no value."""
+    return [a for a in args if a not in switches]
+
+
 class Agent(ABC):
     type_name = "base"
     local_servers: tuple[str, ...] = ()  # which of Ollama and LM Studio it can run on
     # Its sessions can't move between its own models and local ones, so each side has its own.
     local_sessions_apart = False
+    # What it does when you didn't pick a permission mode, with [general] approvals = "voice" and "off".
+    usual_permission: tuple[str, str] = (ASK, OWN)
+    permission_notes: dict[str, str] = {}  # mode -> what to know about it with this agent
+    permission_missing: dict[str, str] = {}  # mode -> why this agent can't promise it
+    permission_sticks = False  # a conversation keeps the one it began with, so another one needs a new one
     # Set by the engine: asks you out loud whether the agent may do something. (tool, summary, detail)
     ask_user: Callable[[str, str, str], bool] | None = None
 
@@ -94,6 +105,7 @@ class Agent(ABC):
         self.prompt = cfg.get("prompt") or VOICE_CALL_PROMPT
         self._sessions_started = 0
         self.picked = str(cfg.get("picked_model") or "")  # chosen in HeyAgent; wins over the config file
+        self.chosen_permission = self._first_permission()
 
     # Models ---------------------------------------------------------------------
     @property
@@ -135,6 +147,66 @@ class Agent(ABC):
         """The models on this computer that it can run on."""
         found = local_models(self.cfg.get("local_models")) if self.local_servers else []
         return [m for m in found if split_local(m.id)[0] in self.local_servers]
+
+    # Permissions ----------------------------------------------------------------
+    def _first_permission(self) -> str:
+        """The mode from HeyAgent's own choices or the config file, or "" when there is none."""
+        try:
+            picked = clean_mode(self.cfg.get("picked_permission"))
+        except ValueError:
+            picked = OWN
+        if picked and picked not in self.permission_missing:
+            return picked
+        mode = clean_mode(self.cfg.get("permission"))
+        if mode in self.permission_missing:  # it must not run with more than you wrote down
+            raise ValueError(f"{self.label} can't use permission = \"{mode}\": {self.permission_missing[mode]}")
+        return mode
+
+    def own_rules(self) -> bool:
+        """Whether you gave it permission settings of your own, which count until you pick a mode."""
+        return False
+
+    @property
+    def _unchosen_permission(self) -> str:
+        """The mode while none is set."""
+        if self.own_rules():
+            return OWN
+        return self.usual_permission[0 if self.cfg.get("approvals", "voice") == "voice" else 1]
+
+    @property
+    def permission(self) -> str:
+        """What it goes by now. "" is its own settings."""
+        return self.chosen_permission or self._unchosen_permission
+
+    @property
+    def asks(self) -> bool:
+        """Whether its questions come to you."""
+        return self.chosen_permission == ASK or (not self.chosen_permission and self.cfg.get("approvals", "voice") == "voice")
+
+    def pick_permission(self, mode: str) -> str:
+        """Use this mode from the next turn on; "" goes back to the start. Returns a note for the user."""
+        mode = clean_mode(mode)
+        if mode in self.permission_missing:
+            raise ValueError(f"{self.label} can't do \"{LABELS[mode]}\". {self.permission_missing[mode]}")
+        if not mode:  # what the config file says
+            self.cfg = {**self.cfg, "picked_permission": ""}
+            mode = self._first_permission()
+        before, self.chosen_permission = self.chosen_permission, mode
+        note = self.permission_notes.get(self.permission, "")
+        if self.permission_sticks and mode != before and self.session_id:
+            self.new_session()
+            note = f"{self.label} starts a new conversation for that. {note}".strip()
+        return note
+
+    def permissions(self) -> list[dict[str, Any]]:
+        """All modes, for the screens: those it can't keep to are in it, with the reason."""
+        rows = [{"id": m, "label": LABELS[m], "available": m not in self.permission_missing,
+                 "about": self.permission_missing.get(m) or self.permission_notes.get(m) or ABOUT[m]}
+                for m in (ASK, READ_ONLY, APPROVE_ALL)]
+        if self._unchosen_permission == OWN:
+            rows.append({"id": OWN, "label": LABELS[OWN], "available": True,
+                         "about": f"Goes by what you set in {self.label} itself"})
+        return rows
 
     # Sessions -------------------------------------------------------------------
     @property
@@ -184,6 +256,8 @@ class CliAgent(Agent):
     default_command = ""
     chunk_joiner = " "  # "" for CLIs that stream token deltas
     keep_open = False  # it takes one message after another on stdin, so one process serves many turns
+    # The same agent run in a way that lets it ask you, when its usual one can't. An AcpAgent.
+    asks_through: type[CliAgent] | None = None
     waits_for_prompt = False  # it can be started early, because it waits for the prompt on stdin
 
     def __init__(self, name: str, cfg: dict[str, Any], sessions: SessionStore) -> None:
@@ -199,6 +273,7 @@ class CliAgent(Agent):
         self._cancelled = threading.Event()
         self._lock = threading.Lock()
         self._start_lock = threading.Lock()  # a turn waits for a start in progress and then uses it
+        self._asking: Any = None  # see `asks_through`
 
     # Subclasses fill these in -------------------------------------------------
     @abstractmethod
@@ -214,10 +289,20 @@ class CliAgent(Agent):
 
     model_flags: tuple[str, ...] = ("--model", "-m")
 
+    permission_flags: tuple[str, ...] = ()  # its options about permissions that take a value
+    permission_switches: tuple[str, ...] = ()  # and those that don't
+
     @property
     def extra_args(self) -> list[str]:
-        """Your own arguments. A model picked in HeyAgent replaces the one in them."""
-        return without_flags(self._extra_args, *self.model_flags) if self.picked else self._extra_args
+        """Your own arguments. What you picked in HeyAgent replaces what they say about it."""
+        args = without_flags(self._extra_args, *self.model_flags) if self.picked else self._extra_args
+        return self._without_permissions(args) if self.chosen_permission else args
+
+    def _without_permissions(self, args: list[str]) -> list[str]:
+        return without_flags(without_switches(args, *self.permission_switches), *self.permission_flags)
+
+    def own_rules(self) -> bool:
+        return self._without_permissions(self._extra_args) != self._extra_args
 
     def query(self, *args: str, timeout: float = 25) -> str:
         """What the CLI prints for a quick question like "which models are there", or "" if it fails."""
@@ -273,6 +358,10 @@ class CliAgent(Agent):
         started = self._sessions_started
         key = self.session_key  # the model can be changed while this turn runs
         session_id = self.sessions.get(key)
+        if session_id and self.permission_sticks and (
+                self.sessions.info(key).get("permission", OWN) != self.chosen_permission):
+            self.sessions.reset(key)  # it was changed in the config file, or for another model
+            session_id = None
         state = self._run(text, session_id, on_chunk, on_activity)
         if session_id and state["error"] and not state["spoken"] and session_gone(state["error"]):
             # Without this every later turn failed the same way, until the user found out about
@@ -284,7 +373,9 @@ class CliAgent(Agent):
         # A new session asked for while this turn ran must not be undone by saving the old one.
         keep = started == self._sessions_started and not (state["error"] and session_gone(state["error"]))
         if state["session_id"] and keep:
-            self.sessions.set(key, state["session_id"])
+            # Some conversations stay on the permission they had. This says that yours had one from here.
+            self.sessions.set(key, state["session_id"],
+                              **({"permission": self.chosen_permission} if self.chosen_permission else {}))
         if self._cancelled.is_set():
             raise TurnCancelled(f"{self.label}: stopped")
         # The end of a message only counts as a space where the pieces are joined without one.
@@ -301,6 +392,11 @@ class CliAgent(Agent):
     def _run(self, text: str, session_id: str | None, on_chunk: ChunkCallback | None,
              on_activity: ActivityCallback | None) -> dict[str, Any]:
         """One run of the CLI. `error` in the result is a message, or None when it went well."""
+        if self.asks_through and self.chosen_permission == ASK:
+            return self._run_asking(text, session_id, on_chunk, on_activity)
+        if self._asking is not None:
+            self._asking.let_go()  # two programs must not have the same conversation open
+            self._asking = None
         proc = self._take(session_id)
         with self._lock:
             self._proc = proc
@@ -351,6 +447,18 @@ class CliAgent(Agent):
             state["error"] = str(state["error"])
         return state
 
+    def _run_asking(self, *turn: Any) -> dict[str, Any]:
+        with self._start_lock:
+            ready, self._ready = self._ready, None
+        if ready is not None:
+            ready.close()
+        if self._asking is None:
+            self._asking = self.asks_through(self.name, self.cfg, self.sessions)  # type: ignore[misc]
+            self._asking._cancelled = self._cancelled
+        self._asking.picked, self._asking.chosen_permission = self.picked, self.chosen_permission
+        self._asking.ask_user = self.ask_user
+        return self._asking._run(*turn)
+
     # ------------------------------------------------------------- being ready
     def _identity(self) -> tuple[Any, ...]:
         """Everything a process is started with, except the session."""
@@ -386,6 +494,8 @@ class CliAgent(Agent):
     def prepare(self) -> None:
         if not self.keep_ready or not (self.keep_open or self.waits_for_prompt):
             return
+        if self.asks_through and self.chosen_permission == ASK:
+            return
         with self._start_lock:
             if self._in_turn:
                 return
@@ -417,6 +527,8 @@ class CliAgent(Agent):
             proc = self._proc
         if proc:
             proc.kill()
+        if self._asking is not None:
+            self._asking.cancel()
 
     def shutdown(self) -> None:
         self.cancel()
@@ -424,3 +536,5 @@ class CliAgent(Agent):
             ready, self._ready = self._ready, None
         if ready is not None:
             ready.kill()
+        if self._asking is not None:
+            self._asking.shutdown()

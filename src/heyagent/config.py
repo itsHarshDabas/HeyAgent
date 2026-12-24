@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -362,6 +363,7 @@ default_agent = "claude"
 conversation_timeout = 12.0   # seconds HeyAgent keeps listening after a reply
 barge_in = true               # talk over the agent to interrupt it (best with headphones)
 approvals = "voice"           # Claude Code asks "run npm test, yes or no?" and you answer yes / no / always
+                              # change what one agent may do in HeyAgent (F4) or with `permission` below
 
 [audio]
 # input_device = "Microphone (USB)"   # run `heyagent devices` to list names or numbers
@@ -407,6 +409,7 @@ type = "claude-code"
 wake_words = ["claude", "cloud", "clod"]
 workdir = "~"            # folder the agent works in
 # model = "opus"         # or pick one in HeyAgent (F3). Every agent takes this setting
+# permission = "ask"     # or "read-only" or "approve-all"; F4 in HeyAgent changes it. Every agent takes it too
 # extra_args = ["--permission-mode", "acceptEdits"]
 
 [agents.codex]
@@ -427,7 +430,6 @@ type = "opencode"
 wake_words = ["open code", "opencode"]
 workdir = "~"
 # model = "anthropic/claude-sonnet-5-5"
-# extra_args = ["--auto"]   # auto-approve permissions
 
 # Kilo Code, Copilot, Qwen Code, Droid, Pi, Oh My Pi, Hermes Agent, OpenClaw and DeepSeek Harness show up by
 # themselves once they are installed
@@ -464,20 +466,24 @@ def load_prefs() -> dict[str, Any]:
         return {}
 
 
+_saving = threading.Lock()  # two choices at the same moment must not undo each other
+
+
 def save_pref(section_path: list[str], value: Any) -> None:
     """Persist one setting, e.g. save_pref(["agents", "claude", "voice"], "bm_george")."""
     import json
 
-    prefs = load_prefs()
-    node = prefs
-    for key in section_path[:-1]:
-        node = node.setdefault(key, {})
-    node[section_path[-1]] = value
-    p = paths.config_dir() / "prefs.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
-    tmp.replace(p)
+    with _saving:
+        prefs = load_prefs()
+        node = prefs
+        for key in section_path[:-1]:
+            node = node.setdefault(key, {})
+        node[section_path[-1]] = value
+        p = paths.config_dir() / "prefs.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+        tmp.replace(p)
 
 
 def write_template(path: Path | None = None, force: bool = False) -> Path:

@@ -23,11 +23,13 @@ from typing import Any, Callable
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, ActivityCallback, AgentError, ChunkCallback, CliAgent
 from heyagent.models import Model, is_id
+from heyagent.permissions import APPROVE_ALL, READ_ONLY
 from heyagent.proc import NO_WINDOW, kill_tree
 from heyagent.prompts import first_turn_wrapper
 
 START_S = 60.0  # the first start of a CLI can include setting itself up
 STOP_S = 3.0  # how long it may take to stop a turn by itself
+CLIENT = {"name": "heyagent", "title": "HeyAgent", "version": "1"}
 IDLE_S = 180.0  # the program stays open this long for the next message, which then starts at once
 
 AUTH_REQUIRED = -32000
@@ -49,7 +51,7 @@ class Connection:
     _open: "weakref.WeakSet[Connection]" = weakref.WeakSet()
 
     def __init__(self, args: list[str], env: dict[str, str], cwd: str | None,
-                 on_update: Callable[[dict[str, Any]], None],
+                 on_update: Callable[[str, dict[str, Any]], None],
                  on_request: Callable[[str, dict[str, Any]], dict[str, Any] | None]) -> None:
         self.key = (args, env, cwd)
         self.session = ""  # the one that is loaded in it
@@ -59,6 +61,9 @@ class Connection:
         self.sure = False  # after resuming it can name the new model and still use the old one
         self.model_option = ""  # the setting that changes it, or "" for the older session/set_model
         self.abilities: dict[str, Any] = {}
+        self.mode = ""  # how it works in this session, for agents that have more than one way
+        self.modes: list[str] = []
+        self.mode_option = ""  # the setting that changes it, or "" for session/set_mode
         self._on_update, self._on_request = on_update, on_request
         self._ids = 0
         self._waiting: dict[int, Future] = {}
@@ -101,9 +106,9 @@ class Connection:
                     waiting.set_result(msg.get("result") or {})
             elif "id" in msg:  # it wants an answer, which can take as long as a person needs
                 threading.Thread(target=self._answer, args=(msg,), daemon=True, name="acp-request").start()
-            elif msg["method"] == "session/update":
+            else:
                 try:
-                    self._on_update(msg.get("params") or {})
+                    self._on_update(msg["method"], msg.get("params") or {})
                 except Exception:  # one odd update must not end the reading
                     pass
         self.proc.wait()
@@ -191,6 +196,12 @@ def _flat(options: Any) -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
+def _setting(opened: dict[str, Any], what: str) -> dict[str, Any] | None:
+    """The "model" or "mode" among the settings of a session, for agents that list them there."""
+    return next((o for o in opened.get("configOptions") or [] if isinstance(o, dict)
+                 and what in (o.get("category"), o.get("id"))), None)
+
+
 def model_id(value: str, name: str) -> str:
     """How we call a model whose own id has characters that ours can't have."""
     if value.startswith("["):
@@ -206,6 +217,7 @@ class AcpAgent(CliAgent):
     local_sessions_apart = True
     acp_args: tuple[str, ...] = ("--acp",)
     sign_in = ""  # what to run when it wants you to sign in
+    acp_modes: dict[str, str] = {}  # permission mode -> the agent's own mode for it
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -264,10 +276,12 @@ class AcpAgent(CliAgent):
             self._conn = conn
         if self._cancelled.is_set():  # stopped before the program existed
             conn.close()
-        hello = conn.call("initialize", {"protocolVersion": 1, "clientCapabilities": {},
-                                         "clientInfo": {"name": "heyagent", "title": "HeyAgent", "version": "1"}})
-        conn.abilities = hello.get("agentCapabilities") or {}
+        self._greet(conn)
         return conn
+
+    def _greet(self, conn: Connection) -> None:
+        hello = conn.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": CLIENT})
+        conn.abilities = hello.get("agentCapabilities") or {}
 
     def _disconnect(self) -> None:
         with self._lock:
@@ -296,10 +310,38 @@ class AcpAgent(CliAgent):
             conn.session = str(opened.get("sessionId") or session_id)
         conn.fresh = conn.sure = session_id is None
         self._read_models(conn, opened)
+        self._read_modes(conn, opened)
+
+    @staticmethod
+    def _read_modes(conn: Connection, opened: dict[str, Any]) -> None:
+        modes = opened.get("modes") or {}
+        conn.mode, conn.mode_option = str(modes.get("currentModeId") or ""), ""
+        conn.modes = [str(m.get("id")) for m in modes.get("availableModes") or [] if isinstance(m, dict)]
+        option = _setting(opened, "mode")
+        if option and not conn.modes:
+            conn.mode, conn.mode_option = str(option.get("currentValue") or ""), str(option.get("id"))
+            conn.modes = [str(o.get("value")) for _, o in _flat(option.get("options"))]
+
+    def _use_mode(self, conn: Connection) -> None:
+        """The agent's own mode that goes with the permission you picked. A conversation can remember
+        another one, so this is said again after every start."""
+        want = self.acp_modes.get(self.permission, "")
+        if not want or want == conn.mode:
+            return
+        if want not in conn.modes:
+            if not self.chosen_permission:  # an older version, which goes on as it always did
+                return
+            raise RpcError({"message": f"this version of {self.label} has no \"{want}\" mode, so it can't keep to "
+                                       "the permission you picked. Update it, or pick another one"})
+        if conn.mode_option:
+            conn.call("session/set_config_option",
+                      {"sessionId": conn.session, "configId": conn.mode_option, "value": want})
+        else:
+            conn.call("session/set_mode", {"sessionId": conn.session, "modeId": want})
+        conn.mode = want
 
     def _read_models(self, conn: Connection, opened: dict[str, Any]) -> None:
-        option = next((o for o in opened.get("configOptions") or [] if isinstance(o, dict)
-                       and "model" in (o.get("category"), o.get("id"))), None)
+        option = _setting(opened, "model")
         if option:
             conn.model_option, conn.model = str(option.get("id")), str(option.get("currentValue") or "")
             rows = [(group, str(o.get("value") or ""), o) for group, o in _flat(option.get("options"))]
@@ -348,7 +390,7 @@ class AcpAgent(CliAgent):
         if self._idle:
             self._idle.cancel()
         state: dict[str, Any] = {"spoken": [], "final": None, "session_id": None, "error": None,
-                                 "activity": on_activity or (lambda _s: None), "chunk": on_chunk, "open": False}
+                                 "activity": on_activity or (lambda _s: None), "chunk": on_chunk, "open": False, "calls": {}}
         self._state = state
         timed_out = threading.Event()
 
@@ -362,17 +404,14 @@ class AcpAgent(CliAgent):
         try:
             conn = self._connect()
             self._open_session(conn, session_id)
+            self._use_mode(conn)
             self._use_model(conn)
             state["session_id"] = conn.session
             state["open"] = True  # what came before was history
             if self._cancelled.is_set():
                 return state
             conn.fresh = False
-            done = conn.call("session/prompt", {
-                "sessionId": conn.session,
-                "prompt": [{"type": "text", "text": self.build_input(text, session_id)}]}, timeout=None)
-            if done.get("stopReason") == "refusal":
-                state["error"] = "it refused to answer that"
+            state["error"] = self._prompt(conn, self.build_input(text, session_id))
         except RpcError as e:
             state["error"] = self._explain(e, session_id if not state["open"] else None)
             if self._conn is not None and not state["open"]:
@@ -387,6 +426,12 @@ class AcpAgent(CliAgent):
             state["error"] = f"took longer than {self.timeout:g} seconds, so it was stopped"
         return state
 
+    def _prompt(self, conn: Connection, text: str) -> str | None:
+        """Send your message and wait until it has done everything. Returns what went wrong."""
+        done = conn.call("session/prompt", {"sessionId": conn.session, "prompt": [{"type": "text", "text": text}]},
+                         timeout=None)
+        return "it refused to answer that" if done.get("stopReason") == "refusal" else None
+
     def _explain(self, e: RpcError, resuming: str | None) -> str:
         said = str(e)
         if e.code == AUTH_REQUIRED or "authentication required" in said.lower():
@@ -395,11 +440,21 @@ class AcpAgent(CliAgent):
             return "session not found"
         return said
 
-    def _on_update(self, params: dict[str, Any]) -> None:
+    def _on_update(self, method: str, params: dict[str, Any]) -> None:
         state, conn = self._state, self._conn
-        if state is None or conn is None or not state["open"] or params.get("sessionId") != conn.session:
+        if (method != "session/update" or state is None or conn is None or not state["open"]
+                or params.get("sessionId") != conn.session):
             return
-        said = self.parse_line(params.get("update") or {}, state)
+        update = params.get("update") or {}
+        if update.get("sessionUpdate") == "current_mode_update":
+            conn.mode = str(update.get("currentModeId") or "")  # it changed that by itself
+        if update.get("toolCallId"):
+            known = state["calls"].setdefault(update["toolCallId"], {})
+            known.update({k: v for k, v in update.items() if v})
+        self._heard(self.parse_line(update, state), state)
+
+    @staticmethod
+    def _heard(said: str | None, state: dict[str, Any]) -> None:
         if said:
             state["spoken"].append(said)
             if state["chunk"]:
@@ -409,11 +464,15 @@ class AcpAgent(CliAgent):
         self._cancelled.set()
         self._interrupt()
 
-    def shutdown(self) -> None:
-        super().shutdown()
+    def let_go(self) -> None:
+        """End the program, but not a turn that is about to begin."""
         if self._idle:
             self._idle.cancel()
         self._disconnect()
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        self.let_go()
 
     def _interrupt(self) -> None:
         """Ask it to stop, and end the program if it doesn't."""
@@ -424,7 +483,7 @@ class AcpAgent(CliAgent):
         if not state["open"]:
             conn.close()
             return
-        conn.notify("session/cancel", {"sessionId": conn.session})
+        self._ask_to_stop(conn)
 
         def insist() -> None:
             if self._state is state:
@@ -434,12 +493,18 @@ class AcpAgent(CliAgent):
         timer.daemon = True
         timer.start()
 
+    def _ask_to_stop(self, conn: Connection) -> None:
+        conn.notify("session/cancel", {"sessionId": conn.session})
+
     # Permissions ----------------------------------------------------------------------
     def _on_request(self, method: str, params: dict[str, Any]) -> dict[str, Any] | None:
         if method != "session/request_permission":
             return None
         options = [o for o in params.get("options") or [] if isinstance(o, dict)]
         call = params.get("toolCall") or {}
+        if self._state:  # some only name the tool call that they told about before
+            before = self._state["calls"].get(call.get("toolCallId")) or {}
+            call = {**before, **{k: v for k, v in call.items() if v}}
         allowed = not self._cancelled.is_set() and self._may(call)
         if self._cancelled.is_set():
             return {"outcome": {"outcome": "cancelled"}}
@@ -455,11 +520,14 @@ class AcpAgent(CliAgent):
 
         inp = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
         command = _command(call) if call.get("kind") == "execute" else ""
-        if inp and only_looks(command):
+        mode = self.permission
+        if mode == APPROVE_ALL or (inp and only_looks(command)):
+            return True
+        if mode == READ_ONLY and call.get("kind") in ("read", "search"):
             return True
         summary = describe_call(call) or "Using a tool"
         state = self._state
-        if self.cfg.get("approvals", "voice") != "voice" or self.ask_user is None:
+        if mode == READ_ONLY or not self.asks or self.ask_user is None:
             if state:
                 state["activity"](f"Not allowed: {summary}")
             return False

@@ -15,6 +15,7 @@ from typing import Any
 from heyagent import paths
 from heyagent.agents.acp import AcpAgent, Connection
 from heyagent.models import Model, server_token, server_url, split_local
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 
 
 def _provider_settings() -> dict[str, Any]:
@@ -44,6 +45,9 @@ class ClineAgent(AcpAgent):
     local_servers = ("ollama", "lmstudio")
     model_flags = ("--model", "-m", "--provider", "-P")
     sign_in = "Run `cline auth` in a terminal."
+    usual_permission = (ASK, APPROVE_ALL)  # without voice approvals it works as `cline "do this"` does
+    permission_flags = ("--auto-approve",)
+    acp_modes = {ASK: "act", READ_ONLY: "plan", APPROVE_ALL: "act"}
 
     def _wanted(self) -> tuple[str, str]:
         """(provider, model), each "" when Cline decides."""
@@ -54,8 +58,7 @@ class ClineAgent(AcpAgent):
         return last, self.model or _providers().get(last, "")
 
     def build_args(self, session_id: str | None) -> list[str]:
-        # Without voice approvals it works as `cline "do this"` does: without asking.
-        return ["--acp", *([] if self.cfg.get("approvals", "voice") == "voice" else ["--auto-approve", "true"])]
+        return ["--acp", "--auto-approve", "true" if self.permission == APPROVE_ALL else "false"]
 
     def extra_env(self) -> dict[str, str]:
         provider, name = self._wanted()

@@ -11,6 +11,7 @@ from heyagent import tools as tool_registry
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import Agent, AgentError, ChunkCallback, TurnCancelled
 from heyagent.models import Model
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 
 
 def _is_tool_result(message: dict[str, Any]) -> bool:
@@ -20,6 +21,9 @@ def _is_tool_result(message: dict[str, Any]) -> bool:
 
 class AnthropicAgent(Agent):
     type_name = "anthropic"
+    usual_permission = (READ_ONLY, READ_ONLY)
+    permission_notes = {READ_ONLY: "It has no tools that change anything"}
+    permission_missing = dict.fromkeys((ASK, APPROVE_ALL), "It has no tools that change anything")
 
     def __init__(self, name, cfg, sessions) -> None:
         super().__init__(name, cfg, sessions)
