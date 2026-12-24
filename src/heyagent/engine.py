@@ -815,7 +815,9 @@ class Engine:
             def filler() -> None:
                 if (not got_text.wait(filler_after) and self.state == "thinking" and self.active == agent.name
                         and not hushed()):
-                    self.speaker.say(pick(self.cfg["general"].get("thinking_fillers", [])), voice)
+                    # The answer may come while the filler is being made. Then only the answer counts.
+                    self.speaker.say(pick(self.cfg["general"].get("thinking_fillers", [])), voice,
+                                     unless=got_text.is_set)
             threading.Thread(target=filler, daemon=True).start()
 
         try:

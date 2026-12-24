@@ -304,20 +304,21 @@ class Speaker:
         for sentence in self._sentences.flush():
             self.say(sentence, voice)
 
-    def say(self, text: str, voice: str | None = None) -> None:
+    def say(self, text: str, voice: str | None = None, unless: Callable[[], bool] | None = None) -> None:
+        """`unless` is asked right before the text is made and played: True means it isn't needed anymore."""
         text = speakable(text)
         if not text:
             return
         with self._lock:
             self._pending += 1
             gen = self._gen
-        self._text_q.put((gen, text, voice or self.voice))
+        self._text_q.put((gen, text, voice or self.voice, unless))
 
     def play_audio(self, audio: np.ndarray, sample_rate: int) -> None:
         with self._lock:
             self._pending += 1
             gen = self._gen
-        self._audio_q.put((gen, audio, sample_rate, None))
+        self._audio_q.put((gen, audio, sample_rate, None, None))
 
     def stop(self) -> None:
         """Barge-in: drop everything queued and cut the current sentence."""
@@ -339,11 +340,14 @@ class Speaker:
 
     def _synth_loop(self) -> None:
         while True:
-            gen, text, voice = self._text_q.get()
+            gen, text, voice, unless = self._text_q.get()
             # Stay a few sentences ahead of the voice, not more: they may never be needed.
             while gen == self._gen and self._audio_q.qsize() >= 3:
                 time.sleep(0.02)
             if gen != self._gen:
+                continue
+            if unless is not None and unless():
+                self._done_one(gen)
                 continue
             try:
                 audio, sr = self.tts.synth(text, voice)
@@ -352,7 +356,7 @@ class Speaker:
                 self._done_one(gen)
                 continue
             self._last_error = None
-            self._audio_q.put((gen, audio, sr, text))
+            self._audio_q.put((gen, audio, sr, text, unless))
 
     def _report(self, what: str, e: Exception) -> None:
         """Emit an error once; the same failure on every following sentence stays quiet."""
@@ -363,9 +367,9 @@ class Speaker:
 
     def _play_loop(self) -> None:
         while True:
-            gen, audio, sr, text = self._audio_q.get()
+            gen, audio, sr, text, unless = self._audio_q.get()
             with self._lock:
-                wanted = gen == self._gen and audio is not None and len(audio) > 0
+                wanted = gen == self._gen and audio is not None and len(audio) > 0 and not (unless and unless())
                 if wanted and hasattr(self.player, "arm"):
                     self.player.arm()  # under the lock, so a stop() from now on is not lost
             try:
