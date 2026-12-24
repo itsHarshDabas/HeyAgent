@@ -18,9 +18,9 @@
 - **Free and private by default.** Wake word, speech recognition and voices all run on your machine.
 - **Natural voices, not robotic ones.** Uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), an open model whose voices sound close to commercial ones, with a different voice per agent.
 - **Synced sessions.** Each agent keeps one persistent session. Talk to Claude by voice, then run `claude --resume <id>` and continue the same conversation by typing (and the other way round).
-- **Feels like a call.** Every agent gets an injected prompt so it answers in short, spoken sentences. Replies start playing after the first sentence, you can interrupt by talking, and you don't repeat the wake word mid-conversation.
+- **Feels like a call.** Every agent gets an injected prompt so it answers in short, spoken sentences. Replies start playing while the rest is still being written, you can interrupt by talking, and you don't repeat the wake word mid-conversation.
 - **Agents that work together.** Say "have Codex review this" and Claude and Codex sync up over text, with hard limits so they can't loop.
-- **Low power.** While idle, only a tiny loudness check runs on the microphone. Nothing heavy runs until someone speaks.
+- **Low power.** While idle, only a tiny loudness check runs on the microphone. Nothing heavy runs until someone speaks. The speech models are loaded when HeyAgent starts, and the recognizer is unloaded after 10 quiet minutes.
 - **Windows first, works everywhere.** Pure Python on top of PortAudio, so it runs in any Windows, macOS or Linux terminal.
 
 ## Quick start (Windows, macOS, Linux)
@@ -255,7 +255,17 @@ Wake-word spotting always stays local, so idle listening never costs money.
 It's built to feel like it, but it works differently. The voice modes in the consumer apps have no public API, so nothing outside those apps can plug into them. HeyAgent instead puts its own ears and voice around the agent you already use in your terminal:
 
 - **What you gain:** the agent is your *coding* agent, with your files, tools and session history, and it runs on your existing subscription for free.
-- **What's different:** there's a small gap of about a second between you finishing and the reply starting, because the reply is written and then spoken. Native speech-to-speech models (OpenAI Realtime, Gemini Live) respond faster and more expressively, but they are billed per minute and they're separate chat models, not your Claude Code / Codex / Gemini CLI session. They may come later as an optional, off-by-default backend.
+- **What's different:** there's a gap of a few seconds between you finishing and the reply starting, because your words are recognized, the reply is written and then spoken. HeyAgent overlaps those steps where it can (see [Speed](#speed)). Native speech-to-speech models (OpenAI Realtime, Gemini Live) respond faster and more expressively, but they are billed per minute and they're separate chat models, not your Claude Code / Codex / Gemini CLI session. They may come later as an optional, off-by-default backend.
+
+## Speed
+
+What HeyAgent does so that you wait less:
+
+- It recognizes your words during the pause that ends your turn, not after it.
+- Claude Code stays open during a call and for five minutes after it, so it doesn't start again for every sentence. Codex and OpenCode are started while you are still talking.
+- Claude's reply is spoken while it is being written, and a long first sentence starts at its first comma.
+
+If you want more: a smaller `silence_ms` ends your turn sooner (but cuts you off when you pause to think), and `model = "base.en"` recognizes speech faster but less accurately. Short on memory? Set `keep_ready = false` and `preload = false`.
 
 ## Configuration
 
@@ -267,6 +277,8 @@ default_agent = "claude"
 conversation_timeout = 12.0   # seconds of quiet before the call ends
 barge_in = true               # talk over the agent to interrupt (best with headphones)
 thinking_filler_after = 2.5   # say "One sec." if the agent is slow; 0 to disable
+keep_ready = true             # start agents early and keep Claude Code open during a call
+preload = true                # load the speech models at the start, not when you first speak
 
 [audio]
 input_device = "Microphone (USB)"   # name or number from `heyagent devices`
@@ -280,6 +292,7 @@ engine = "whisper"   # "whisper" (default) | "openwakeword" | "none" (push-to-ta
 model = "small.en"   # default: accurate on a normal CPU. "base.en" = lighter, "distil-large-v3" = best on a GPU
 wake_model = "small.en"   # same model = one copy in memory
 beam_size = 5        # 1 is faster, 5 is more accurate
+window_s = 20        # sound Whisper looks at, in seconds; 30 is its own standard and slower
 
 [tts]
 backend = "kokoro"   # "kokoro" | "piper" | "system" | "openai" | "elevenlabs"
@@ -408,9 +421,11 @@ src/heyagent/
   engine.py          the voice loop: idle -> listening -> thinking -> speaking, barge-in
   team.py            messages between agents, and the limits that keep them from looping
   agents/            one adapter per agent CLI: claude-code, codex, gemini, opencode, cline, anthropic
+  agents/process.py  agent programs that are started early or stay open between turns
   speech/vad.py      the low-power loudness gate and turn detection
   speech/wake.py     "hey <agent>" matching (whisper) and openWakeWord
   speech/stt.py      faster-whisper (local) / OpenAI (cloud)
+  speech/early.py    recognizing speech while the pause that ends your turn runs
   speech/tts.py      Kokoro / Piper / system voice (local), OpenAI / ElevenLabs (cloud)
   speech/audio.py    mic capture, interruptible playback, sentence streaming
   approve.py         Claude Code hook that turns permission prompts into spoken yes/no questions

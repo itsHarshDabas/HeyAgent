@@ -150,7 +150,7 @@ def test_tui_does_not_repeat_the_same_error_toast():
 CLAUDE_WITH_HOOK = r'''#!{python}
 # Acts like Claude Code: before a web search it runs the PreToolUse hook and obeys its answer.
 import json, os, subprocess, sys
-prompt = sys.stdin.read().strip()
+prompt = json.loads(sys.stdin.readline())["message"]["content"].strip()
 sid = "sess-1"
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": sid}}), flush=True)
 if "weather" in prompt:

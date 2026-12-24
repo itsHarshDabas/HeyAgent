@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -10,8 +11,8 @@ from typing import Any
 
 from heyagent import computer, paths
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import CliAgent
-
+from heyagent.agents.base import MESSAGE_END, CliAgent
+from heyagent.agents.process import CliProcess
 
 HOOK_ARGS_SINCE = (2, 1, 139)  # first Claude Code that starts a hook program without a shell
 
@@ -23,6 +24,8 @@ def _version(text: Any) -> tuple[int, ...]:
 class ClaudeCodeAgent(CliAgent):
     type_name = "claude-code"
     default_command = "claude"
+    chunk_joiner = ""  # the text arrives in small pieces, so speaking can start with the first sentence
+    keep_open = True
     _warned_old = False
 
     @property
@@ -38,6 +41,9 @@ class ClaudeCodeAgent(CliAgent):
             "--output-format",
             "stream-json",
             "--verbose",
+            "--input-format",
+            "stream-json",
+            "--include-partial-messages",
             "--append-system-prompt",
             " ".join(prompt.split()),
         ]
@@ -48,6 +54,9 @@ class ClaudeCodeAgent(CliAgent):
         if self.computer_use:
             args += ["--mcp-config", str(computer.write_mcp_config(self.cfg.get("computer_use"), paths.data_dir()))]
         return args
+
+    def build_input(self, text: str, session_id: str | None) -> str:
+        return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
 
     def check(self) -> tuple[bool, str]:
         ok, detail = super().check()
@@ -62,7 +71,26 @@ class ClaudeCodeAgent(CliAgent):
         return ok, detail
 
     def extra_env(self) -> dict[str, str]:
-        return {"HEYAGENT_APPROVAL_TIMEOUT": str(self.cfg.get("approval_timeout", 90))}
+        return {
+            "HEYAGENT_APPROVAL_TIMEOUT": str(self.cfg.get("approval_timeout", 90)),
+            # The reply is what Claude says before its turn ends. Work it leaves in the background would
+            # end in a turn of its own that nobody listens to.
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        }
+
+    def turn_over(self, obj: dict[str, Any]) -> bool:
+        return obj.get("type") == "result"
+
+    def session_moved_on(self, ready: CliProcess) -> bool:
+        """True after `claude --resume <id>` in a terminal: the open process doesn't know what was said."""
+        if not ready.session_id:
+            return False
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        try:
+            return any(f.stat().st_mtime > ready.idle_since_clock + 2
+                       for f in (home / "projects").glob(f"*/{ready.session_id}.jsonl"))
+        except OSError:
+            return False
 
     @staticmethod
     def approval_settings_file() -> Path:
@@ -89,7 +117,7 @@ class ClaudeCodeAgent(CliAgent):
             f.write_text(text, encoding="utf-8")
         return f
 
-    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | None:
+    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | list[str] | None:
         kind = obj.get("type")
         if obj.get("session_id"):
             state["session_id"] = obj["session_id"]
@@ -98,14 +126,26 @@ class ClaudeCodeAgent(CliAgent):
             if version and version < HOOK_ARGS_SINCE and self.cfg.get("approvals", "voice") == "voice":
                 self._warned_old = True
                 state["activity"]("Claude Code is too old to ask for approvals. Update it with: claude update")
+        if kind == "stream_event" and not obj.get("parent_tool_use_id"):
+            event = obj.get("event") or {}
+            if event.get("type") == "message_start":
+                state["message"] = (event.get("message") or {}).get("id")
+            elif event.get("type") == "content_block_delta" and (text := (event.get("delta") or {}).get("text")):
+                state.setdefault("streamed", set()).add(state.get("message"))
+                state["writing"] = True
+                return text
+            elif event.get("type") == "content_block_stop" and state.pop("writing", False):
+                return MESSAGE_END
         if kind == "assistant":
             content = (obj.get("message") or {}).get("content") or []
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     state["activity"](describe_tool(b.get("name", ""), b.get("input")))
+            if obj.get("parent_tool_use_id") or (obj.get("message") or {}).get("id") in state.get("streamed", ()):
+                return None  # a helper of Claude's, or text that already came in pieces
             texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
             text = " ".join(t for t in texts if t).strip()
-            return text or None
+            return [text, MESSAGE_END] if text else None
         if kind == "result":
             if obj.get("is_error"):
                 problems = obj.get("errors") if isinstance(obj.get("errors"), list) else []
