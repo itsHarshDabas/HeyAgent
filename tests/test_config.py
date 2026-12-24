@@ -32,6 +32,6 @@ def test_prefs_override(tmp_path):
 def test_agent_voices_are_distinct_and_backend_aware(tmp_path):
     cfg = config.load(tmp_path / "missing.toml")
     voices = {agent_voice(cfg, n, a) for n, a in cfg["agents"].items()}
-    assert len(voices) == 5
+    assert len(voices) == len(cfg["agents"])
     cfg["tts"]["backend"] = "openai"
     assert agent_voice(cfg, "claude", cfg["agents"]["claude"]) == "alloy"

@@ -13,6 +13,7 @@ from heyagent import computer, paths
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
 from heyagent.agents.process import CliProcess
+from heyagent.models import Model, server_token, server_url
 
 HOOK_ARGS_SINCE = (2, 1, 139)  # first Claude Code that starts a hook program without a shell
 
@@ -24,9 +25,12 @@ def _version(text: Any) -> tuple[int, ...]:
 class ClaudeCodeAgent(CliAgent):
     type_name = "claude-code"
     default_command = "claude"
+    local_servers = ("ollama", "lmstudio")
+    local_sessions_apart = True  # the API refuses thinking that another server wrote into the session
     chunk_joiner = ""  # the text arrives in small pieces, so speaking can start with the first sentence
     keep_open = True
     _warned_old = False
+    _say_default = False
 
     @property
     def computer_use(self) -> bool:
@@ -47,6 +51,10 @@ class ClaudeCodeAgent(CliAgent):
             "--append-system-prompt",
             " ".join(prompt.split()),
         ]
+        if not self.model and session_id and self._say_default:
+            args += ["--model", self._usual_model()]
+        elif self.model:
+            args += ["--model", self.local[1] or self.model]
         if session_id:
             args += ["--resume", session_id]
         if self.cfg.get("approvals", "voice") == "voice":
@@ -71,12 +79,45 @@ class ClaudeCodeAgent(CliAgent):
         return ok, detail
 
     def extra_env(self) -> dict[str, str]:
-        return {
+        env = {
             "HEYAGENT_APPROVAL_TIMEOUT": str(self.cfg.get("approval_timeout", 90)),
             # The reply is what Claude says before its turn ends. Work it leaves in the background would
             # end in a turn of its own that nobody listens to.
             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         }
+        server, name = self.local
+        if server:
+            env |= {
+                "ANTHROPIC_BASE_URL": server_url(server, self.cfg.get("local_models")),
+                "ANTHROPIC_AUTH_TOKEN": server_token(server),
+                "ANTHROPIC_API_KEY": "",  # your real key is not for this server
+                "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",  # it changes every turn, which defeats the server's cache
+                # Also the small jobs and subagents, or they ask the server for a Claude model.
+                **{f"ANTHROPIC_DEFAULT_{size}_MODEL": name for size in ("OPUS", "SONNET", "HAIKU", "FABLE")},
+                "CLAUDE_CODE_SUBAGENT_MODEL": name,
+                **{f"CLAUDE_CODE_USE_{cloud}": "" for cloud in ("BEDROCK", "VERTEX", "FOUNDRY")},
+            }
+        return env
+
+    def own_models(self) -> list[Model]:
+        # Claude Code has no command that lists them. These names always mean the newest of their kind.
+        return [Model("opus", "Opus", "For most work"), Model("sonnet", "Sonnet", "For lighter work"),
+                Model("haiku", "Haiku", "The fastest"), Model("fable", "Fable", "For the hardest tasks")]
+
+    @staticmethod
+    def _usual_model() -> str:
+        """What Claude Code would start a new session with."""
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+        try:
+            saved = json.loads((home / "settings.json").read_text(encoding="utf-8")).get("model")
+        except (OSError, ValueError, AttributeError):
+            saved = None
+        return os.environ.get("ANTHROPIC_MODEL") or str(saved or "default")
+
+    def model_changes(self, model: str) -> str:
+        # A resumed session stays on the model it was saved with, so going back has to be said once.
+        self._say_default = not model
+        return ""
 
     def turn_over(self, obj: dict[str, Any]) -> bool:
         return obj.get("type") == "result"

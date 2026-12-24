@@ -123,12 +123,13 @@ def test_opencode_session_and_stream(fake_cli, tmp_path):
     assert a.build_args("ses_1") == ["run", "--format", "json", "--session", "ses_1"]
 
 
-def test_cline_session_from_history(fake_cli, tmp_path):
+def test_cline_goes_on_with_its_conversation(fake_cli, tmp_path, monkeypatch):
     from heyagent.agents.cline import ClineAgent
 
+    monkeypatch.setenv("CLINE_DATA_DIR", str(tmp_path / "cline-home"))
     a, store = _agent(ClineAgent, "cline", fake_cli, tmp_path)
-    reply = a.ask("add a test")
-    assert "add a test" in reply
-    assert store.get("cline") == "cline-task-42"
-    assert a.build_args("cline-task-42")[-2:] == ["--id", "cline-task-42"]
-    assert "add more" in a.ask("add more")
+    assert "add a test" in a.ask("add a test")
+    session = store.get("cline")
+    assert session
+    assert "Turn 2" in a.ask("add more")
+    assert store.get("cline") == session

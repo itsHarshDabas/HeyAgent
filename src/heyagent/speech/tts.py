@@ -47,6 +47,8 @@ KOKORO_VOICES: dict[str, str] = {
 
 DEFAULT_AGENT_VOICES = {
     "claude": "af_heart", "codex": "am_michael", "gemini": "bf_emma", "opencode": "am_fenrir", "cline": "af_bella",
+    "kilo": "bm_george", "copilot": "am_puck", "qwen": "af_nicole", "droid": "af_aoede", "pi": "am_echo",
+    "omp": "bm_fable", "hermes": "bm_lewis", "openclaw": "bf_isabella", "dsh": "af_sarah",
 }
 
 

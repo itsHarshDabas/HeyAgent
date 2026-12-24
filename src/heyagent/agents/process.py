@@ -77,9 +77,14 @@ class CliProcess:
         except (OSError, ValueError):
             pass  # it quit without reading; its own error message says why
 
+    def lines(self) -> Iterator[str]:
+        """What it prints, until its output ends."""
+        while (line := self._lines.get()) is not None:
+            yield line
+
     def events(self) -> Iterator[dict[str, Any]]:
         """JSON events until its output ends."""
-        while (line := self._lines.get()) is not None:
+        for line in self.lines():
             event = _parse(line)
             if event is not None:
                 yield event

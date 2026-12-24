@@ -10,6 +10,7 @@ from heyagent import paths
 from heyagent import tools as tool_registry
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import Agent, AgentError, ChunkCallback, TurnCancelled
+from heyagent.models import Model
 
 
 def _is_tool_result(message: dict[str, Any]) -> bool:
@@ -22,7 +23,6 @@ class AnthropicAgent(Agent):
 
     def __init__(self, name, cfg, sessions) -> None:
         super().__init__(name, cfg, sessions)
-        self.model = cfg.get("model", "claude-opus-5-5")
         self.effort = cfg.get("effort", "low")  # low effort keeps voice replies snappy
         self.max_history = int(cfg.get("max_history_messages", 40))
         # Read-only tools the model may call, e.g. ["github_issues"]. [] turns tools off.
@@ -31,6 +31,19 @@ class AnthropicAgent(Agent):
         self._client = None
         self._stream = None
         self._cancelled = False
+
+    @property
+    def model(self) -> str:
+        return super().model or "claude-opus-5-5"
+
+    def own_models(self) -> list[Model]:
+        try:
+            import anthropic
+
+            found = anthropic.Anthropic(timeout=15).models.list(limit=100).data
+        except Exception:  # not installed, no key, no network: then you type the name
+            return []
+        return [Model(m.id, m.display_name) for m in found]
 
     def _history_file(self):
         return paths.data_dir() / f"history-{self.name}.json"

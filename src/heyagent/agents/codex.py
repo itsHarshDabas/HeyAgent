@@ -2,24 +2,46 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
+from heyagent.models import Model, server_url
 from heyagent.prompts import first_turn_wrapper
 
 
 class CodexAgent(CliAgent):
     type_name = "codex"
     default_command = "codex"
+    local_servers = ("ollama", "lmstudio")
+    local_sessions_apart = True  # "Cannot change this thread's model provider on resume"
     waits_for_prompt = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check"]
+        server, name = self.local
+        if server:
+            args += ["-c", f"model_provider={server}"]
+        if self.model:
+            args += ["--model", name or self.model]
         if session_id:
             args += ["resume", session_id]
         args.append("-")  # read the prompt from stdin
         return args
+
+    def extra_env(self) -> dict[str, str]:
+        server = self.local[0]
+        return {"CODEX_OSS_BASE_URL": f"{server_url(server, self.cfg.get('local_models'))}/v1"} if server else {}
+
+    def own_models(self) -> list[Model]:
+        try:
+            rows = json.loads(self.query("debug", "models") or "{}").get("models") or []
+        except (ValueError, AttributeError):
+            return []
+        rows = [m for m in rows if isinstance(m, dict) and m.get("slug") and m.get("visibility", "list") == "list"]
+        rows.sort(key=lambda m: m.get("priority") or 0)
+        return [Model(m["slug"], m.get("display_name") or m["slug"], m.get("description") or "") for m in rows]
 
     def build_input(self, text: str, session_id: str | None) -> str:
         # Codex has no system-prompt flag in exec mode, so the call instructions ride on turn one.

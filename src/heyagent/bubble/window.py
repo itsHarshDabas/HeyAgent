@@ -65,6 +65,7 @@ MENU_STYLE = """
 QMenu { background: #121722; color: #e5e7eb; border: 1px solid #2a3245; border-radius: 10px; padding: 6px; }
 QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; }
 QMenu::item:selected { background: #263049; }
+QMenu::item:disabled { color: #828ba0; }
 QMenu::separator { height: 1px; background: #2a3245; margin: 5px 8px; }
 """
 
@@ -363,6 +364,7 @@ class Bubble(QWidget):
         self._can_pass_clicks = self._ask_mouse and not os.environ.get("WAYLAND_DISPLAY")
         self._through = False
         self._menu: QMenu | None = None
+        self._model_menu: QMenu | None = None  # inside it, filled when the list of models arrives
         self._anchor = self._load_anchor()
 
         self.title_font = QFont()
@@ -418,6 +420,8 @@ class Bubble(QWidget):
             self._starting = False
             ev = {"type": "error", "message": ev.get("message")}
         self.model.apply(ev)
+        if ev.get("type") == "models" and ev.get("agent") == self.model.focus and self._model_menu is not None:
+            self._fill_models(self._model_menu)
 
     def _start_daemon(self) -> None:
         if self._starting or self._start is None:
@@ -581,7 +585,7 @@ class Bubble(QWidget):
         self._last = now
         m = self.model
         self._watch_mouse(now)
-        if self._menu is not None and clicked_since_last_asked() and not self._menu.geometry().contains(QCursor.pos()):
+        if self._menu is not None and clicked_since_last_asked() and not self._on_menu():
             self._menu.close()  # Windows doesn't tell an app without the focus about clicks elsewhere
 
         pill = m.pill(self._hover, now)
@@ -1004,6 +1008,10 @@ class Bubble(QWidget):
             menu.addAction(act)
         if m.agents and m.connected:
             menu.addSeparator()
+            self._model_menu = self._submenu(menu, "Model")
+            self._fill_models(self._model_menu)
+            self.link.send([{"cmd": "models", "agent": m.focus}])
+            menu.addSeparator()
         if m.connected:
             names = {"mute": "Mute", "unmute": "Unmute", "stop": "Stop", "hangup": "End call"}
             keys = [k for k in m.controls() if k != "hangup"] + (["hangup"] if m.active else [])
@@ -1019,9 +1027,45 @@ class Bubble(QWidget):
         try:
             menu.exec(ev.globalPos())
         finally:
-            self._menu_open, self._menu = False, None
+            self._menu_open, self._menu, self._model_menu = False, None, None
             self._press, self._dragging = None, False
             menu.deleteLater()
+
+    def _on_menu(self) -> bool:
+        """Is the mouse on the open menu, or on one that opened from it?"""
+        open_menus = [self._menu, *(m for m in self._menu.findChildren(QMenu) if m.isVisible())]
+        return any(m.geometry().contains(QCursor.pos()) for m in open_menus)
+
+    @staticmethod
+    def _submenu(menu: QMenu, title: str) -> QMenu:
+        sub = QMenu(title, menu)
+        sub.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        sub.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+        sub.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        sub.setStyleSheet(MENU_STYLE + "QMenu { menu-scrollable: 1; }")  # one provider can have hundreds
+        menu.addMenu(sub)
+        return sub
+
+    def _fill_models(self, menu: QMenu) -> None:
+        """The models of the agent in use. A long list gets a menu for each provider."""
+        m = self.model
+        agent, current, groups = m.focus, m.info().get("model") or "", m.model_menu()
+        menu.clear()
+        nested = sum(len(rows) for _, rows in groups) > 16
+        for heading, rows in groups:
+            into = self._submenu(menu, heading) if nested and heading else menu
+            if heading and not nested:
+                menu.addSeparator()
+                title = menu.addAction(heading)
+                title.setEnabled(False)
+            for model, label in rows:
+                act = into.addAction(label)
+                act.setCheckable(True)
+                act.setChecked(model == current)
+                act.triggered.connect(lambda _=False, i=model: self.link.send(
+                    [{"cmd": "set_model", "agent": agent, "model": i}]))
+        if agent not in m.models or m.models[agent].get("loading"):
+            menu.addAction("Looking for more…").setEnabled(False)
 
     def closeEvent(self, ev) -> None:  # noqa: ANN001
         self.timer.stop()

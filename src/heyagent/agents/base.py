@@ -5,13 +5,16 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from heyagent.agents.process import CliProcess
+from heyagent.models import LOCAL_LABELS, Model, clean_id, local_models, split_local
+from heyagent.proc import NO_WINDOW
 from heyagent.prompts import VOICE_CALL_PROMPT
 from heyagent.sessions import SessionStore
 
@@ -60,8 +63,27 @@ def as_list(value: Any) -> list[str]:
     return [str(v) for v in value or []]
 
 
+def without_flags(args: list[str], *flags: str) -> list[str]:
+    """`args` without these options and their values."""
+    out: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in flags:
+            skip = True
+        elif not any(arg.startswith(f"{f}=") for f in flags):
+            out.append(arg)
+    return out
+
+
 class Agent(ABC):
     type_name = "base"
+    local_servers: tuple[str, ...] = ()  # which of Ollama and LM Studio it can run on
+    # Its sessions can't move between its own models and local ones, so each side has its own.
+    local_sessions_apart = False
+    # Set by the engine: asks you out loud whether the agent may do something. (tool, summary, detail)
+    ask_user: Callable[[str, str, str], bool] | None = None
 
     def __init__(self, name: str, cfg: dict[str, Any], sessions: SessionStore) -> None:
         self.name = name
@@ -71,14 +93,62 @@ class Agent(ABC):
         self.wake_words: list[str] = [w.lower() for w in as_list(cfg.get("wake_words", [name]))]
         self.prompt = cfg.get("prompt") or VOICE_CALL_PROMPT
         self._sessions_started = 0
+        self.picked = str(cfg.get("picked_model") or "")  # chosen in HeyAgent; wins over the config file
+
+    # Models ---------------------------------------------------------------------
+    @property
+    def model(self) -> str:
+        """The model to ask for, or "" to leave it to the agent."""
+        return self.picked or str(self.cfg.get("model") or "")
+
+    @property
+    def local(self) -> tuple[str, str]:
+        """(server, model name) when it runs on a model of this computer, else ("", "")."""
+        server, name = split_local(self.model)
+        return (server, name) if server else ("", "")
+
+    def pick_model(self, model: str) -> str:
+        """Use this model from the next turn on; "" goes back to the default. Returns a note for the
+        user, if there is more to know."""
+        model = clean_id(model)
+        server = split_local(model)[0]
+        if server and server not in self.local_servers:
+            raise ValueError(f"{self.label} can't run on models from {LOCAL_LABELS[server]}")
+        if model == self.picked:
+            return ""
+        before = self.session_key
+        note = self.model_changes(model)
+        self.picked = model
+        if self.session_key != before:
+            note = f"{self.label} keeps a separate conversation there."
+        return note
+
+    def model_changes(self, model: str) -> str:
+        """Called before another model is used. May return a note for the user."""
+        return ""
+
+    def own_models(self) -> list[Model]:
+        """The models the agent offers itself. Can take a few seconds."""
+        return []
+
+    def local_models(self) -> list[Model]:
+        """The models on this computer that it can run on."""
+        found = local_models(self.cfg.get("local_models")) if self.local_servers else []
+        return [m for m in found if split_local(m.id)[0] in self.local_servers]
+
+    # Sessions -------------------------------------------------------------------
+    @property
+    def session_key(self) -> str:
+        server = self.local[0] if self.local_sessions_apart else ""
+        return f"{self.name}@{server}" if server else self.name
 
     @property
     def session_id(self) -> str | None:
-        return self.sessions.get(self.name)
+        return self.sessions.get(self.session_key)
 
     def new_session(self) -> None:
         self._sessions_started += 1
-        self.sessions.reset(self.name)
+        self.sessions.reset(self.session_key)
 
     @abstractmethod
     def ask(self, text: str, on_chunk: ChunkCallback | None = None,
@@ -120,7 +190,7 @@ class CliAgent(Agent):
         super().__init__(name, cfg, sessions)
         self.command = cfg.get("command") or self.default_command
         self.workdir = str(Path(os.path.expanduser(cfg.get("workdir") or "~")))
-        self.extra_args = as_list(cfg.get("extra_args", []))
+        self._extra_args = as_list(cfg.get("extra_args", []))
         self.timeout = float(cfg.get("timeout", 600))
         self.keep_ready = bool(cfg.get("keep_ready", True))
         self._proc: CliProcess | None = None  # the one that works on a turn now
@@ -142,6 +212,28 @@ class CliAgent(Agent):
     def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | list[str] | None:
         """Handle one JSON event. Return text to speak (if any). Store session ids in state."""
 
+    model_flags: tuple[str, ...] = ("--model", "-m")
+
+    @property
+    def extra_args(self) -> list[str]:
+        """Your own arguments. A model picked in HeyAgent replaces the one in them."""
+        return without_flags(self._extra_args, *self.model_flags) if self.picked else self._extra_args
+
+    def query(self, *args: str, timeout: float = 25) -> str:
+        """What the CLI prints for a quick question like "which models are there", or "" if it fails."""
+        exe = self.resolve_executable()
+        if not exe:
+            return ""
+        try:
+            done = subprocess.run(
+                [exe, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                cwd=self.workdir if os.path.isdir(self.workdir) else None, encoding="utf-8", errors="replace",
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return done.stdout if done.returncode == 0 else ""
+
     def turn_over(self, obj: dict[str, Any]) -> bool:
         """With `keep_open`: whether this event is the last one of the turn."""
         return False
@@ -149,6 +241,10 @@ class CliAgent(Agent):
     def session_moved_on(self, ready: CliProcess) -> bool:
         """Whether the session was used somewhere else since `ready` last had a turn."""
         return False
+
+    def read_events(self, proc: CliProcess) -> Iterator[dict[str, Any]]:
+        """What it answers, for `parse_line`."""
+        return proc.events()
 
     # Shared machinery -----------------------------------------------------------
     def resolve_executable(self) -> str | None:
@@ -175,19 +271,20 @@ class CliAgent(Agent):
 
     def _ask(self, text: str, on_chunk: ChunkCallback | None, on_activity: ActivityCallback | None) -> str:
         started = self._sessions_started
-        session_id = self.session_id
+        key = self.session_key  # the model can be changed while this turn runs
+        session_id = self.sessions.get(key)
         state = self._run(text, session_id, on_chunk, on_activity)
         if session_id and state["error"] and not state["spoken"] and session_gone(state["error"]):
             # Without this every later turn failed the same way, until the user found out about
             # `heyagent sessions reset`.
-            self.sessions.reset(self.name)
+            self.sessions.reset(key)
             if on_activity:
                 on_activity("Starting a new session, because the last one is gone")
             state = self._run(text, None, on_chunk, on_activity)
         # A new session asked for while this turn ran must not be undone by saving the old one.
         keep = started == self._sessions_started and not (state["error"] and session_gone(state["error"]))
         if state["session_id"] and keep:
-            self.sessions.set(self.name, state["session_id"])
+            self.sessions.set(key, state["session_id"])
         if self._cancelled.is_set():
             raise TurnCancelled(f"{self.label}: stopped")
         # The end of a message only counts as a space where the pieces are joined without one.
@@ -198,7 +295,7 @@ class CliAgent(Agent):
             raise AgentError(f"{self.label}: {state['error'][-500:]}")
         if not state["spoken"] and reply and on_chunk:
             on_chunk(reply)
-        self.sessions.bump(self.name)
+        self.sessions.bump(key)
         return reply
 
     def _run(self, text: str, session_id: str | None, on_chunk: ChunkCallback | None,
@@ -224,7 +321,7 @@ class CliAgent(Agent):
         over = False
         try:
             proc.send(self.build_input(text, session_id), last=not stays)
-            for event in proc.events():
+            for event in self.read_events(proc):
                 said = self.parse_line(event, state)
                 for piece in [said] if isinstance(said, str) else said or []:
                     state["spoken"].append(piece)
@@ -263,11 +360,12 @@ class CliAgent(Agent):
         exe = self.resolve_executable()
         if not exe:
             raise AgentError(f"{self.label}: '{self.command}' is not installed or not on PATH")
+        identity = self._identity()  # first, because an adapter can remember the session it last built for
         args = [exe, *self.build_args(session_id), *self.extra_args]
         env = {**os.environ, "HEYAGENT_AGENT": self.name, **self.extra_env()}
         try:
             return CliProcess(args, env, self.workdir if os.path.isdir(self.workdir) else None,
-                              self._identity(), session_id)
+                              identity, session_id)
         except OSError as e:
             raise AgentError(f"{self.label}: could not start '{self.command}': {e}") from e
 

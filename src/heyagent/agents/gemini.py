@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
+from heyagent.models import Model
 from heyagent.prompts import first_turn_wrapper
 
 
@@ -17,9 +19,22 @@ class GeminiAgent(CliAgent):
     def build_args(self, session_id: str | None) -> list[str]:
         # Piped stdin puts Gemini CLI in headless mode; the prompt arrives on stdin.
         args = ["--output-format", "stream-json"]
+        if self.model:
+            args += ["--model", self.model]
         if session_id:
             args += ["--resume", session_id]
         return args
+
+    def own_models(self) -> list[Model]:
+        # The option, not `gemini models`: an older version would take those words as a message.
+        try:
+            rows = json.loads(self.query("--list-models", "--output-format", "json") or "[]")
+        except ValueError:
+            rows = []
+        found = [Model(m["id"], m.get("displayName") or m["id"], m.get("description") or "")
+                 for m in rows if isinstance(m, dict) and m.get("id")] if isinstance(rows, list) else []
+        return found or [Model("pro", "Pro", "The most capable"), Model("flash", "Flash", "Faster"),
+                         Model("flash-lite", "Flash-Lite", "The fastest")]
 
     def build_input(self, text: str, session_id: str | None) -> str:
         return text if session_id else first_turn_wrapper(text, self.prompt)

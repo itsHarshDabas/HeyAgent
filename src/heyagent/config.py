@@ -99,6 +99,12 @@ DEFAULTS: dict[str, Any] = {
         "max_messages": 6,  # messages to other agents for one request
         "max_minutes": 20,
     },
+    "local_models": {
+        # Models that Ollama and LM Studio serve on this computer, in the same list as the agent's own.
+        "enabled": True,
+        "ollama_url": "",  # default: http://127.0.0.1:11434, or OLLAMA_HOST if you set that
+        "lmstudio_url": "",  # default: http://127.0.0.1:1234
+    },
     "bubble": {
         # The floating agent bubble (`heyagent bubble`). These keys work from any app.
         "next_agent_key": "ctrl+alt+h",
@@ -161,12 +167,111 @@ DEFAULTS: dict[str, Any] = {
             "extra_args": [],
             "timeout": 600,
         },
+        "kilo": {
+            "type": "kilo",
+            "label": "Kilo Code",
+            "voice": "bm_george",
+            "wake_words": ["kilo", "kilo code", "keelo", "kila"],
+            "command": "kilo",
+            "only_if_installed": True,  # shows up by itself; a section in config.toml always shows it
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
         "cline": {
             "type": "cline",
             "label": "Cline",
             "voice": "af_bella",
             "wake_words": ["cline", "klein", "kline", "clyne"],
             "command": "cline",
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "copilot": {
+            "type": "copilot",
+            "label": "Copilot",
+            "voice": "am_puck",
+            "wake_words": ["copilot", "co-pilot", "co pilot"],
+            "command": "copilot",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "qwen": {
+            "type": "qwen",
+            "label": "Qwen Code",
+            "voice": "af_nicole",
+            "wake_words": ["qwen", "quen", "kwen", "qwen code", "quinn"],
+            "command": "qwen",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "droid": {
+            "type": "droid",
+            "label": "Droid",
+            "voice": "af_aoede",
+            "wake_words": ["droid", "droyd"],
+            "command": "droid",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "pi": {
+            "type": "pi",
+            "label": "Pi",
+            "voice": "am_echo",
+            "wake_words": ["pi", "pie"],
+            "command": "pi",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "omp": {
+            "type": "omp",
+            "label": "Oh My Pi",
+            "voice": "bm_fable",
+            "wake_words": ["oh my pi", "oh my pie"],
+            "command": "omp",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "hermes": {
+            "type": "hermes",
+            "label": "Hermes Agent",
+            "voice": "bm_lewis",
+            "wake_words": ["hermes", "hermies"],
+            "command": "hermes",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "openclaw": {
+            "type": "openclaw",
+            "label": "OpenClaw",
+            "voice": "bf_isabella",
+            "wake_words": ["open claw", "openclaw"],
+            "command": "openclaw",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "dsh": {
+            "type": "dsh",
+            "label": "DeepSeek",
+            "voice": "af_sarah",
+            "wake_words": ["deepseek", "deep seek"],
+            "command": "dsh",
+            "only_if_installed": True,
             "workdir": "~",
             "extra_args": [],
             "timeout": 600,
@@ -229,7 +334,11 @@ def _parse(path: Path) -> dict[str, Any]:
 
 def load(path: Path | None = None) -> dict[str, Any]:
     path = path or paths.config_path()
-    cfg = deep_merge(DEFAULTS, _parse(path) if path.exists() else {})
+    user = _parse(path) if path.exists() else {}
+    cfg = deep_merge(DEFAULTS, user)
+    for name in user.get("agents", {}):
+        if "only_if_installed" not in user["agents"][name]:
+            cfg["agents"][name]["only_if_installed"] = False
     # Choices made in the TUI (like an agent's voice) live in prefs.json and win over the file. A voice
     # saved for an agent that has since been removed from the file must not bring half of it back.
     prefs = load_prefs()
@@ -286,11 +395,18 @@ enabled = false
 [web]
 port = 4392   # the page in your browser, http://127.0.0.1:4392 (open it with `heyagent web`)
 
+[local_models]
+# Models from Ollama and LM Studio show up in the list of models when they run
+enabled = true
+# ollama_url = "http://127.0.0.1:11434"
+# lmstudio_url = "http://127.0.0.1:1234"
+
 [agents.claude]
 voice = "af_heart"
 type = "claude-code"
 wake_words = ["claude", "cloud", "clod"]
 workdir = "~"            # folder the agent works in
+# model = "opus"         # or pick one in HeyAgent (F3). Every agent takes this setting
 # extra_args = ["--permission-mode", "acceptEdits"]
 
 [agents.codex]
@@ -313,13 +429,17 @@ workdir = "~"
 # model = "anthropic/claude-sonnet-5-5"
 # extra_args = ["--auto"]   # auto-approve permissions
 
+# Kilo Code, Copilot, Qwen Code, Droid, Pi, Oh My Pi, Hermes Agent, OpenClaw and DeepSeek Harness show up by
+# themselves once they are installed
+# [agents.kilo]
+# workdir = "~"
+
 [agents.cline]
 voice = "af_bella"
 type = "cline"
 wake_words = ["cline", "klein", "kline"]
 workdir = "~"
-# Note: Cline runs in auto-approve ("yolo") mode by default when headless.
-# extra_args = ["--auto-approve", "false"]
+# Asks out loud before it runs something. With [general] approvals = "off" it just goes ahead.
 
 # Optional: talk to Claude through the API instead of a CLI (pay per use, needs ANTHROPIC_API_KEY)
 # [agents.jarvis]

@@ -3,7 +3,7 @@
 import { Bubble } from "/bubble.js";
 import { Chat, chip, el, icon } from "/chat.js";
 import { Link } from "/link.js";
-import { asRequest, Call, now, voiceName, wakePhrase } from "/model.js";
+import { asRequest, Call, modelGroups, now, voiceName, wakePhrase } from "/model.js";
 
 const $ = (id) => document.getElementById(id);
 const ARMED_AFTER_S = 0.7; // a question that pops up while you press keys doesn't take them at once
@@ -30,6 +30,7 @@ const link = new Link({
   event(ev) {
     call.apply(ev);
     if (ev.type === "level") return;
+    if (ev.type === "models") return showModels(ev);
     chat.apply(ev);
     if (ev.type === "sleep" && !ev.replay) bubble.pop();
     if (ev.type === "snapshot" || ev.type === "state") showAgents();
@@ -110,6 +111,8 @@ function showAgents() {
   const turns = who.session?.turns ?? 0;
   $("who").title = turns ? `${turns} turn${turns === 1 ? "" : "s"} in this session` : "A fresh session";
   put($("voice-now"), voiceName(who.voice));
+  put($("model-now"), who.model_name || "Default model");
+  $("open-models").disabled = !call.connected;
   $("open-voices").hidden = !Object.keys(call.voices).length;
   $("sheet").style.setProperty("--agent", who.color);
   document.body.style.setProperty("--agent", who.color);
@@ -118,12 +121,16 @@ function showAgents() {
 }
 
 /** Leave out names until the top row fits, whatever the window and however many agents there are. */
-const SHORTER = ["", "no-brand", "short", "short no-brand", "icons", "icons no-brand"];
+const SHORTER = ["", "no-brand", "short", "short no-brand", "icons", "icons no-brand", "icons no-brand slides"];
 function fitHeader() {
   const header = $("agents").parentElement;
   for (const shorter of SHORTER) {
     header.className = shorter;
     if (header.scrollWidth <= header.clientWidth) break;
+  }
+  if (header.classList.contains("slides")) {
+    const row = $("agents"), now = row.querySelector('[aria-pressed="true"]');
+    if (now) row.scrollLeft = now.offsetLeft - row.offsetLeft - (row.clientWidth - now.offsetWidth) / 2;
   }
 }
 
@@ -338,6 +345,76 @@ function openVoices() {
   $("voices").showModal();
 }
 
+// ------------------------------------------------------------------ models
+let offer = null; // { agent, model, models, loading, local_servers }: what the open list shows
+$("open-models").onclick = openModels;
+$("close-models").onclick = () => $("models").close();
+function openModels() {
+  if (!call.connected) return;
+  const who = call.agent();
+  offer = { agent: who.name, model: who.model ?? "", models: [], loading: true, local_servers: [] };
+  $("models-title").textContent = `A model for ${who.label}`;
+  $("model-search").value = "";
+  drawModels();
+  $("models").showModal();
+  $("model-search").focus();
+  send({ cmd: "models", agent: who.name });
+}
+function showModels(ev) {
+  if (!$("models").open || ev.agent !== offer?.agent) return;
+  offer = ev;
+  drawModels();
+}
+function useModel(id) {
+  if (id !== offer.model) send({ cmd: "set_model", agent: offer.agent, model: id });
+  $("models").close();
+}
+function drawModels() {
+  const { label } = call.agent(offer.agent);
+  const typed = $("model-search").value.trim();
+  const groups = modelGroups(offer.models, typed, label);
+  const row = (id, name, about) => {
+    const b = el("button", { type: "button" }, el("b", { textContent: name }), el("span", { textContent: about ?? "" }));
+    b.setAttribute("aria-pressed", String(id === offer.model));
+    b.onclick = () => useModel(id);
+    return b;
+  };
+  const list = $("model-list");
+  const at = [...list.querySelectorAll("button")].indexOf(document.activeElement);
+  const top = list.scrollTop;
+  list.replaceChildren(
+    ...groups.flatMap((g) => [g.title && el("h3", { textContent: g.title }), ...g.models.map((m) => row(m.id, m.label, m.about))]).filter(Boolean),
+  );
+  if (typed && !/\s/.test(typed) && !offer.models.some((m) => m.id === typed)) list.append(row(typed, typed, "use this name as it is"));
+  if (at >= 0) list.querySelectorAll("button")[at]?.focus(); // more models arrived while you were choosing
+  list.scrollTop = top;
+  const local = offer.local_servers.length;
+  const some = offer.models.some((m) => /^(ollama|lmstudio):/.test(m.id));
+  $("model-note").textContent = offer.loading
+    ? `Asking ${label} which models it has…`
+    : !local
+      ? `${label} can't run on Ollama or LM Studio.`
+      : some
+        ? "A local model needs a large context window (64k is a good start)."
+        : "To use a local model, start Ollama or LM Studio and open this list again.";
+}
+$("model-search").oninput = () => {
+  $("model-list").scrollTop = 0;
+  drawModels();
+};
+$("models").onkeydown = (e) => {
+  const rows = [...$("model-list").querySelectorAll("button")];
+  const at = rows.indexOf(document.activeElement);
+  if (e.key === "Enter" && at < 0 && e.target === $("model-search")) {
+    e.preventDefault();
+    if ($("model-search").value.trim()) rows[0]?.click();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const to = at + (e.key === "ArrowDown" ? 1 : -1);
+    (to < 0 ? $("model-search") : rows[Math.min(to, rows.length - 1)])?.focus();
+  }
+};
+
 // ------------------------------------------------------------------ help
 const SAY = () => [
   [`“${wakePhrase(call.agent())}, run the tests”`, "starts a call"],
@@ -353,6 +430,7 @@ const KEYS = [
   ["M", "mute the microphone"],
   ["E", "hang up"],
   ["1 to 9", "switch agent"],
+  ["S", "switch the model"],
   ["V", "pick a voice"],
   ["/", "write a message"],
   ["Y  A  N", "allow, always, deny"],
@@ -407,6 +485,7 @@ addEventListener("keydown", (e) => {
   } else if (key === "m") $("mute").click();
   else if (key === "e") $("hangup").click();
   else if (key === "v") openVoices();
+  else if (key === "s") openModels();
   else if (key === "/") box.focus();
   else if (key === "?") openHelp();
   else if (/^[1-9]$/.test(key)) call.agents[key - 1] && pick(call.agents[key - 1].name);
