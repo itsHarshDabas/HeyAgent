@@ -121,12 +121,16 @@ function showAgents() {
 }
 
 /** Leave out names until the top row fits, whatever the window and however many agents there are. */
-const SHORTER = ["", "no-brand", "short", "short no-brand", "icons", "icons no-brand"];
+const SHORTER = ["", "no-brand", "short", "short no-brand", "icons", "icons no-brand", "icons no-brand slides"];
 function fitHeader() {
   const header = $("agents").parentElement;
   for (const shorter of SHORTER) {
     header.className = shorter;
     if (header.scrollWidth <= header.clientWidth) break;
+  }
+  if (header.classList.contains("slides")) {
+    const row = $("agents"), now = row.querySelector('[aria-pressed="true"]');
+    if (now) row.scrollLeft = now.offsetLeft - row.offsetLeft - (row.clientWidth - now.offsetWidth) / 2;
   }
 }
 

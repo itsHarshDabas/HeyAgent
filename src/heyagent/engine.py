@@ -12,6 +12,8 @@ from __future__ import annotations
 import queue
 import threading
 import time
+import uuid
+from functools import partial
 from typing import Any, Callable
 
 import numpy as np
@@ -117,6 +119,8 @@ class Engine:
         self.agents: dict[str, Agent] = build_agents(cfg, self.sessions)
         if not self.agents:
             raise RuntimeError("No agents configured")
+        for name, a in self.agents.items():
+            a.ask_user = partial(self._ask_user, name)
         g = cfg["general"]
         self.selected: str = g.get("default_agent") if g.get("default_agent") in self.agents else next(iter(self.agents))
         self.active: str | None = None  # agent in conversation, None when idle
@@ -437,6 +441,22 @@ class Engine:
         self._approvals.append(req)
         if len(self._approvals) == 1:
             self._ask_current_approval()
+
+    def _ask_user(self, agent: str, tool: str, summary: str, detail: str) -> bool:
+        """For an agent's own thread: ask, and wait for the answer. No answer means no."""
+        rid, answer = uuid.uuid4().hex, queue.Queue()
+        off = self.bus.subscribe(lambda ev: answer.put(ev.get("decision")) if ev.get("type") == "approval_result"
+                                 and ev.get("id") == rid else None)
+        seconds = float(self.cfg["general"].get("approval_timeout", 90))
+        try:
+            self.command({"cmd": "approval_request", "id": rid, "agent": agent, "tool": tool, "summary": summary,
+                          "detail": detail[:400], "timeout": seconds})
+            return answer.get(timeout=seconds) in ("allow", "always")
+        except queue.Empty:
+            self.command({"cmd": "approval_cancel", "id": rid})
+            return False
+        finally:
+            off()
 
     def _ask_current_approval(self) -> None:
         req = self._approvals[0]

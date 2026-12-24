@@ -13,12 +13,10 @@ def isolated_home(tmp_path, monkeypatch):
     yield tmp_path
 
 
+FAKE_ACP = Path(__file__).with_name("fake_acp.py")
 FAKE_CLI = r'''#!{python}
 import json, sys
 args = sys.argv[1:]
-if args[:1] == ["history"]:
-    print(json.dumps([{{"id": "cline-task-42", "task": "x"}}]))
-    sys.exit(0)
 prompt = sys.stdin.read()
 kind = "{kind}"
 resumed = None
@@ -52,15 +50,6 @@ elif kind == "opencode":
     print(json.dumps({{"type": "tool_use", "timestamp": 1, "sessionID": sid, "part": {{"tool": "edit", "state": {{"input": {{"filePath": "/x/app.py"}}}}}}}}))
     print(json.dumps({{"type": "text", "timestamp": 2, "sessionID": sid, "part": {{"type": "text", "text": reply[:10]}}}}))
     print(json.dumps({{"type": "text", "timestamp": 3, "sessionID": sid, "part": {{"type": "text", "text": reply[10:]}}}}))
-elif kind == "cline":
-    if "--id" in args:
-        sid = args[args.index("--id") + 1]
-    else:
-        sid = None
-    print(json.dumps({{"type": "agent_event", "ts": "t", "event": {{"type": "done", "reason": "completed", "text": reply}}}}))
-    print(json.dumps({{"type": "run_result", "ts": "t", "finishReason": "completed", "text": reply}}))
-    if args and args[0] == "history":
-        pass
 sys.stderr.write("ARGS=" + json.dumps(args) + "\n")
 '''
 
@@ -69,7 +58,10 @@ sys.stderr.write("ARGS=" + json.dumps(args) + "\n")
 def fake_cli(tmp_path):
     def make(kind: str) -> str:
         script = tmp_path / f"fake_{kind}.py"
-        script.write_text(FAKE_CLI.format(python=sys.executable, kind=kind))
+        if kind == "cline":  # this one speaks ACP
+            script.write_text(f"#!{sys.executable}\n" + FAKE_ACP.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            script.write_text(FAKE_CLI.format(python=sys.executable, kind=kind))
         if os.name == "nt":  # pragma: no cover
             wrapper = tmp_path / f"fake_{kind}.cmd"
             wrapper.write_text(f'@"{sys.executable}" "{script}" %*\r\n')

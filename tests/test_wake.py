@@ -67,6 +67,22 @@ def test_common_whisper_mishearings_still_wake():
         assert m is not None and m.agent == agent, (text, m)
 
 
+def test_every_agent_answers_to_its_own_name():
+    from heyagent.config import DEFAULTS
+
+    words = {name: a["wake_words"] for name, a in DEFAULTS["agents"].items()}
+    for text, agent in {
+        "Hey Pi, run the tests": "pi", "Hey Oh My Pi, hello": "omp", "Hey co-pilot, fix it": "copilot",
+        "Hey Quinn": "qwen", "Hey Droid": "droid", "Hey Hermès, hi": "hermes", "Hey Open Claw, hi": "openclaw",
+        "Hey open code, hi": "opencode", "Hey Deep Seek": "dsh", "Hey Kilo": "kilo", "Hey clawed": "claude",
+    }.items():
+        m = match_wake(text, words)
+        assert m is not None and m.agent == agent, (text, m)
+    for text in ["Okay bye", "Hey boy", "Hey, by the way", "Hey, play music", "Hey android", "Hey Herman",
+                 "Hey deep sea", "Hey open close", "Hey pay the bill", "Hey Paul", "Oh my God"]:
+        assert match_wake(text, words) is None, text
+
+
 def test_remainder_after_split_or_glued_names():
     assert match_wake("Hey C line, check the diff", ALL).remainder == "check the diff"
     assert match_wake("heyclaude what time is it", ALL).remainder == "what time is it"

@@ -182,6 +182,94 @@ DEFAULTS: dict[str, Any] = {
             "extra_args": [],
             "timeout": 600,
         },
+        "copilot": {
+            "type": "copilot",
+            "label": "Copilot",
+            "voice": "am_puck",
+            "wake_words": ["copilot", "co-pilot", "co pilot"],
+            "command": "copilot",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "qwen": {
+            "type": "qwen",
+            "label": "Qwen Code",
+            "voice": "af_nicole",
+            "wake_words": ["qwen", "quen", "kwen", "qwen code", "quinn"],
+            "command": "qwen",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "droid": {
+            "type": "droid",
+            "label": "Droid",
+            "voice": "af_aoede",
+            "wake_words": ["droid", "droyd"],
+            "command": "droid",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "pi": {
+            "type": "pi",
+            "label": "Pi",
+            "voice": "am_echo",
+            "wake_words": ["pi", "pie"],
+            "command": "pi",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "omp": {
+            "type": "omp",
+            "label": "Oh My Pi",
+            "voice": "bm_fable",
+            "wake_words": ["oh my pi", "oh my pie"],
+            "command": "omp",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "hermes": {
+            "type": "hermes",
+            "label": "Hermes Agent",
+            "voice": "bm_lewis",
+            "wake_words": ["hermes", "hermies"],
+            "command": "hermes",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "openclaw": {
+            "type": "openclaw",
+            "label": "OpenClaw",
+            "voice": "bf_isabella",
+            "wake_words": ["open claw", "openclaw"],
+            "command": "openclaw",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
+        "dsh": {
+            "type": "dsh",
+            "label": "DeepSeek",
+            "voice": "af_sarah",
+            "wake_words": ["deepseek", "deep seek"],
+            "command": "dsh",
+            "only_if_installed": True,
+            "workdir": "~",
+            "extra_args": [],
+            "timeout": 600,
+        },
     },
 }
 
@@ -335,7 +423,8 @@ workdir = "~"
 # model = "anthropic/claude-sonnet-5-5"
 # extra_args = ["--auto"]   # auto-approve permissions
 
-# Kilo Code shows up by itself once it is installed
+# Kilo Code, Copilot, Qwen Code, Droid, Pi, Oh My Pi, Hermes Agent, OpenClaw and DeepSeek Harness show up by
+# themselves once they are installed
 # [agents.kilo]
 # workdir = "~"
 
@@ -344,8 +433,7 @@ voice = "af_bella"
 type = "cline"
 wake_words = ["cline", "klein", "kline"]
 workdir = "~"
-# Note: Cline runs in auto-approve ("yolo") mode by default when headless.
-# extra_args = ["--auto-approve", "false"]
+# Asks out loud before it runs something. With [general] approvals = "off" it just goes ahead.
 
 # Optional: talk to Claude through the API instead of a CLI (pay per use, needs ANTHROPIC_API_KEY)
 # [agents.jarvis]

@@ -11,6 +11,14 @@ export const TYPES = {
   opencode: { color: "#f5b83d", icon: "opencode", install: "npm install -g opencode-ai", resume: "opencode --session" },
   kilo: { color: "#c9e265", icon: "kilo", install: "npm install -g @kilocode/cli", resume: "kilo --session" },
   cline: { color: "#a78bfa", icon: "cline", install: "npm install -g cline", resume: "cline --id" },
+  copilot: { color: "#94a3ff", icon: "copilot", install: "npm install -g @github/copilot", resume: "copilot --resume" },
+  qwen: { color: "#e06cf5", icon: "qwen", install: "npm install -g @qwen-code/qwen-code", resume: "qwen --resume" },
+  droid: { color: "#f97316", icon: "droid", install: "npm install -g droid", resume: "droid --resume" },
+  pi: { color: "#f472b6", icon: "pi", install: "npm install -g @earendil-works/pi-coding-agent", resume: "pi --session" },
+  omp: { color: "#fb7185", icon: "omp", install: "npm install -g @oh-my-pi/pi-coding-agent", resume: "omp --resume" },
+  hermes: { color: "#d6b98c", icon: "hermes", install: "pip install 'hermes-agent[acp]'", resume: "hermes --resume" },
+  openclaw: { color: "#ef4444", icon: "openclaw", install: "npm install -g openclaw" },
+  dsh: { color: "#22d3ee", icon: "dsh", install: "npm install -g @deepseek-ai/dsh" },
 };
 const FALLBACK = ["#f472b6", "#22d3ee", "#fb923c", "#84cc16", "#e879f9"];
 

@@ -32,6 +32,10 @@ class Model:
     group: str = ""  # a heading in the list, e.g. "Ollama" or "anthropic"
 
 
+def is_id(model: str) -> bool:
+    return bool(_ID.fullmatch(model))
+
+
 def clean_id(model: Any) -> str:
     """The id, or ValueError if it can't be one."""
     model = str(model or "").strip()

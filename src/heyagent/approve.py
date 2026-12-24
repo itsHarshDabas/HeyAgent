@@ -144,6 +144,8 @@ def main(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
             stdout.flush()
         return 0
     if not needs_approval(data):
+        if os.environ.get("HEYAGENT_APPROVE_ALWAYS_ANSWERS"):  # for an agent without rules of its own
+            stdout.write(json.dumps(_output("allow", "It only looks")))
         return 0
     result = ask_daemon(data, agent, timeout)
     if result is not None:

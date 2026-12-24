@@ -1,41 +1,20 @@
-"""Cline CLI (`cline --json`), resumed with `--id <session id>`."""
+"""Cline CLI over the Agent Client Protocol (`cline --acp`).
+
+Its other way to run without a terminal, `cline --json`, can't go on with an earlier conversation: with
+`--id` it wants to be interactive.
+"""
 
 from __future__ import annotations
 
 import json
 import os
-import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import CliAgent
-from heyagent.models import Model, split_local
-from heyagent.prompts import first_turn_wrapper
-
-_ID_KEYS = ("taskId", "sessionId", "session_id", "task_id")
-
-
-def _find_id(obj: Any) -> str | None:
-    if isinstance(obj, dict):
-        for k in _ID_KEYS:
-            if isinstance(obj.get(k), str) and obj[k]:
-                return obj[k]
-        for v in obj.values():
-            found = _find_id(v)
-            if found:
-                return found
-    elif isinstance(obj, list):
-        for v in obj:
-            found = _find_id(v)
-            if found:
-                return found
-    return None
-
-
-# With --json Cline insists on a prompt argument and adds what comes on stdin to it. What you say stays
-# off the command line: other programs can see that, and on Windows it is limited and hard to quote.
-_LEAD = "The user says:"
+from heyagent import paths
+from heyagent.agents.acp import AcpAgent, Connection
+from heyagent.models import Model, server_token, server_url, split_local
 
 
 def _provider_settings() -> dict[str, Any]:
@@ -57,95 +36,67 @@ def _providers() -> dict[str, str]:
             for name, row in rows.items() if isinstance(row, dict)}
 
 
-class ClineAgent(CliAgent):
+class ClineAgent(AcpAgent):
     """A model id here is "provider:model", or only the model for the provider in use."""
 
     type_name = "cline"
     default_command = "cline"
     local_servers = ("ollama", "lmstudio")
     model_flags = ("--model", "-m", "--provider", "-P")
+    sign_in = "Run `cline auth` in a terminal."
 
-    def _model_args(self) -> list[str]:
-        # Cline makes the model of a run its new default, so ours is put back by naming it.
-        model = self.model or str(self.cfg.get("own_default") or "")
-        if not model:
-            return []
-        provider, sep, name = model.partition(":")
-        if sep and (split_local(model)[0] or provider == "cline" or provider in _providers()):
-            return ["--provider", provider, *(["--model", name] if name else [])]
-        return ["--model", model]
-
-    def model_changes(self, model: str) -> str:
-        if model and not self.model:
-            last = str(_provider_settings().get("lastUsedProvider") or "cline")
-            self.cfg["own_default"] = f"{last}:{_providers().get(last, '')}"
-            from heyagent import config as config_mod
-
-            config_mod.save_pref(["agents", self.name, "own_default"], self.cfg["own_default"])
-        return ""
-
-    def own_models(self) -> list[Model]:
-        # Cline has no command that lists them, so these are the ones you set up in it.
-        return [Model(f"{provider}:{name}", name, "", provider) for provider, name in _providers().items()
-                if name and provider not in self.local_servers]
+    def _wanted(self) -> tuple[str, str]:
+        """(provider, model), each "" when Cline decides."""
+        provider, sep, name = self.model.partition(":")
+        if sep and (split_local(self.model)[0] or provider == "cline" or provider in _providers()):
+            return provider, name
+        last = str(_provider_settings().get("lastUsedProvider") or "")
+        return last, self.model or _providers().get(last, "")
 
     def build_args(self, session_id: str | None) -> list[str]:
-        # The prompt arrives on stdin; Cline runs headless when stdin is piped.
-        args = ["--json", "-c", self.workdir, *self._model_args()]
-        if session_id:
-            args += ["--id", session_id]
-        return [*args, _LEAD]
+        # Without voice approvals it works as `cline "do this"` does: without asking.
+        return ["--acp", *([] if self.cfg.get("approvals", "voice") == "voice" else ["--auto-approve", "true"])]
 
-    def build_input(self, text: str, session_id: str | None) -> str:
-        return text if session_id else first_turn_wrapper(text, self.prompt)
+    def extra_env(self) -> dict[str, str]:
+        provider, name = self._wanted()
+        env = {k: v for k, v in (("CLINE_PROVIDER", provider), ("CLINE_MODEL", name)) if v}
+        if self.local[0]:
+            env |= {"CLINE_API_KEY": server_token(provider), "CLINE_DATA_DIR": str(self._local_data())}
+        elif provider and not os.environ.get("CLINE_API_KEY"):
+            # Over ACP, Cline looks only for its own sign-ins, not for the key you gave it for this provider.
+            row = (_provider_settings().get("providers") or {}).get(provider) or {}
+            key = (row.get("settings") or {}).get("apiKey")
+            if isinstance(key, str) and key:
+                env["CLINE_API_KEY"] = key
+        return env
 
-    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | None:
-        found = _find_id(obj)
-        if found:
-            state["session_id"] = found
-        kind = obj.get("type")
-        if kind == "run_result":
-            if obj.get("finishReason") == "aborted":
-                state["error"] = "the run was aborted"
-            if isinstance(obj.get("text"), str) and obj["text"].strip():
-                # In front of its answer when it ends the run with its own "submit" tool.
-                state["final"] = re.sub(r"^Submission recorded \([^)]*\): ", "", obj["text"])
-            state["done"] = obj.get("finishReason") == "completed"
-        elif kind == "agent_event":
-            ev = obj.get("event") or {}
-            tool = ev.get("toolName") or ev.get("tool") or ev.get("name")
-            started = ev.get("type") == "content_start" and ev.get("contentType") == "tool"
-            if tool and tool != "submit_and_exit" and (
-                    started or ev.get("type") in ("tool_call", "tool_use", "tool_start", "tool_call_start")):
-                state["activity"](describe_tool(str(tool), ev.get("input") or ev.get("args") or ev.get("parameters")))
-            if ev.get("type") == "done" and isinstance(ev.get("text"), str) and not state["final"]:
-                state["final"] = ev["text"]
-        elif kind == "error" and not state.get("done"):  # after the answer it is only about cleaning up
-            state["error"] = str(obj.get("message") or "cline error")
-        return None
+    def _local_data(self) -> Path:
+        """Cline's data folder for conversations on local models. Over ACP it can only go on with a
+        conversation whose model is on its list, and your own list is not ours to change."""
+        folder = paths.data_dir() / f"{self.name}-local"
+        lists: dict[str, Any] = {}
+        for m in [*(split_local(m.id) for m in self.local_models()), self.local]:
+            lists.setdefault(m[0], {})[m[1]] = {"name": m[1]}
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        servers = {server: {"tokenSource": "manual", "updatedAt": now, "settings": {
+            "provider": server, "model": next(iter(names)),
+            "baseUrl": f"{server_url(server, self.cfg.get('local_models'))}/v1"}} for server, names in lists.items()}
+        (folder / "settings").mkdir(parents=True, exist_ok=True)
+        for name, data in (("models", {server: {"models": names} for server, names in lists.items()}),
+                           ("providers", servers)):
+            (folder / "settings" / f"{name}.json").write_text(json.dumps({"version": 1, "providers": data}, indent=2),
+                                                              encoding="utf-8")
+        return folder
 
-    def ask(self, text, on_chunk=None, on_activity=None):  # noqa: ANN001
-        had_session = self.session_id
-        reply = super().ask(text, on_chunk, on_activity)
-        if not had_session and not self.session_id:
-            # The id isn't always in the run output; ask Cline's history for the newest session.
-            sid = self._latest_session_id()
-            if sid:
-                self.sessions.set(self.name, sid)
-        return reply
+    def _use_model(self, conn: Connection) -> None:
+        name = self._wanted()[1]
+        if name and name != conn.model and conn.model_option:
+            # CLINE_MODEL counts only for models on its own list, which has none of yours.
+            conn.call("session/set_config_option",
+                      {"sessionId": conn.session, "configId": conn.model_option, "value": name})
+            conn.model = name
 
-    def _latest_session_id(self) -> str | None:
-        out = self.query("history", "--json", "--limit", "1", timeout=20)
-        for line in out.splitlines() or [out]:
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            found = _find_id(data)
-            if not found and isinstance(data, (dict, list)):
-                items = data if isinstance(data, list) else data.get("sessions") or data.get("items") or []
-                if items and isinstance(items[0], dict) and isinstance(items[0].get("id"), str):
-                    found = items[0]["id"]
-            if found:
-                return found
-        return None
+    def own_models(self) -> list[Model]:
+        # The ones you set up in it. Its full list needs a session with each provider.
+        return [Model(f"{provider}:{name}", name, "", provider) for provider, name in _providers().items()
+                if name and provider not in self.local_servers]

@@ -16,6 +16,14 @@ TYPE_COLORS = {
     "opencode": "#f5b83d",
     "kilo": "#c9e265",
     "cline": "#a78bfa",
+    "copilot": "#94a3ff",
+    "qwen": "#e06cf5",
+    "droid": "#f97316",
+    "pi": "#f472b6",
+    "omp": "#fb7185",
+    "hermes": "#d6b98c",
+    "openclaw": "#ef4444",
+    "dsh": "#22d3ee",
 }
 FALLBACK = ["#f472b6", "#22d3ee", "#fb923c", "#84cc16", "#e879f9"]
 AMBER = "#fbbf24"
@@ -37,6 +45,14 @@ TYPE_ICONS = {
     "opencode": "opencode",
     "kilo": "kilo",
     "cline": "cline",
+    "copilot": "copilot",
+    "qwen": "qwen",
+    "droid": "droid",
+    "pi": "pi",
+    "omp": "omp",
+    "hermes": "hermes",
+    "openclaw": "openclaw",
+    "dsh": "dsh",
 }
 
 STATE_LABEL = {

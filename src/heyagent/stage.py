@@ -52,6 +52,25 @@ def _icon_distance(kind: str, x, y, stroke: float):
         head = np.abs(_box(x, y, 12, 13.5, 9, 7, 3.5)) - stroke / 2
         eyes = np.minimum(np.hypot(x - 8.4, y - 13.5), np.hypot(x - 15.6, y - 13.5)) - max(1.5, stroke * 0.55)
         return np.minimum(np.minimum(head, eyes), _segment(x, y, 12, 2.5, 12, 5) - stroke / 2)
+    elif kind == "copilot":  # flying goggles
+        lenses = np.minimum(np.hypot(x - 6.7, y - 13.5), np.hypot(x - 17.3, y - 13.5))
+        return np.minimum(np.abs(lenses - 4.6) - stroke / 2, _segment(x, y, 6.5, 5, 17.5, 5) - stroke / 2)
+    elif kind == "qwen":  # a Q
+        return np.minimum(np.abs(np.hypot(x - 11.5, y - 11.5) - 8) - stroke / 2,
+                          _segment(x, y, 14, 14, 21, 21) - stroke / 2)
+    elif kind == "droid":  # a diamond with a core
+        edge = np.abs(np.abs(x - 12) + np.abs(y - 12) - 9.5) / 1.414 - stroke / 2
+        return np.minimum(edge, np.hypot(x - 12, y - 12) - max(2.2, stroke * 0.7))
+    elif kind == "pi":  # the letter pi
+        lines = ((3.5, 6.5, 20.5, 6.5), (8.5, 6.5, 8.5, 20), (15.5, 6.5, 15.5, 20))
+    elif kind == "omp":  # pi between brackets
+        lines = ((2, 3, 2, 21), (2, 3, 5, 3), (2, 21, 5, 21), (22, 3, 22, 21), (19, 3, 22, 3), (19, 21, 22, 21), (7.5, 8, 16.5, 8), (9.6, 8, 9.6, 16.5), (14.4, 8, 14.4, 16.5))
+    elif kind == "hermes":  # a staff with wings
+        lines = ((12, 4, 12, 21.5), (12, 11, 2.5, 4.5), (12, 11, 21.5, 4.5), (12, 11, 4.5, 10), (12, 11, 19.5, 10), (8, 17, 16, 17))
+    elif kind == "openclaw":  # three marks of a claw
+        lines = ((8.5, 3.5, 4, 19.5), (14.5, 3.5, 10, 20.5), (20.5, 3.5, 16, 19.5))
+    elif kind == "dsh":  # two waves
+        lines = ((2, 10, 7, 5.5), (7, 5.5, 17, 10.5), (17, 10.5, 22, 6), (2, 18, 7, 13.5), (7, 13.5, 17, 18.5), (17, 18.5, 22, 14))
     elif kind == "question":
         arc = np.abs(np.hypot(x - 12, y - 8) - 5) - stroke / 2
         arc = np.where((y > 8) & (x < 12), 99, arc)

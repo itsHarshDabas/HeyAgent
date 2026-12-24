@@ -79,6 +79,10 @@ h1 img { flex: none; }
 /* app.js adds these one after the other until the header fits. */
 .no-brand h1 span, .short #agents [aria-pressed="false"] span, .icons #agents span { display: none; }
 .short #agents [aria-pressed="false"], .icons #agents button { padding-inline: 6px; }
+/* Too many even then: they slide sideways. */
+#stage > header.slides { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+.slides #agents button { flex: none; }
+.slides #agents { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #agents .missing i { background: rgb(255 255 255 / 0.14); box-shadow: none; opacity: 0.65; }
 #agents .missing[aria-pressed="true"] i { background: #8a8580; opacity: 1; }
 #agents .live i::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--agent); animation: live 1.8s ease-out infinite; }
@@ -285,6 +289,10 @@ dd { margin-top: -10px; font-size: 14px; color: var(--soft); }
 @container sheet (max-width: 560px) {
   #new-session { width: 38px; padding: 0; justify-content: center; }
   #new-session span { display: none; }
+}
+@container sheet (max-width: 440px) {
+  #open-voices { width: 38px; padding: 0; justify-content: center; }
+  #voice-now { display: none; }
 }
 @container stage (max-height: 640px) {
   #words { min-height: 128px; }

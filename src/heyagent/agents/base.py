@@ -70,6 +70,8 @@ class Agent(ABC):
     local_servers: tuple[str, ...] = ()  # which of Ollama and LM Studio it can run on
     # Its sessions can't move between its own models and local ones, so each side has its own.
     local_sessions_apart = False
+    # Set by the engine: asks you out loud whether the agent may do something. (tool, summary, detail)
+    ask_user: Callable[[str, str, str], bool] | None = None
 
     def __init__(self, name: str, cfg: dict[str, Any], sessions: SessionStore) -> None:
         self.name = name

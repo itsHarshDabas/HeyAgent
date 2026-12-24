@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@itsharshdabas/hey-agent)](https://www.npmjs.com/package/@itsharshdabas/hey-agent)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/itsHarshDabas/HeyAgent/blob/main/LICENSE)
 
-**A voice-first "Jarvis" for your terminal.** Say **"Hey Claude"**, **"Hey Codex"**, **"Hey Gemini"**, **"Hey OpenCode"** or **"Hey Cline"** and have a real back-and-forth spoken conversation with your coding agents. HeyAgent hears you, sends your words to the agent's own CLI session, and speaks the reply back in a natural voice. It runs quietly in the background and has an interactive terminal UI.
+**A voice-first "Jarvis" for your terminal.** Say **"Hey Claude"**, **"Hey Codex"**, **"Hey Gemini"**, **"Hey OpenCode"** or any of [14 agents](#agents-it-works-with) and have a real back-and-forth spoken conversation with your coding agents. HeyAgent hears you, sends your words to the agent's own CLI session, and speaks the reply back in a natural voice. It runs quietly in the background and has an interactive terminal UI.
 
 ![HeyAgent TUI](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/tui-speaking.png)
 
@@ -14,18 +14,19 @@
  you  ◀──"One test fails on Windows paths. Want me to fix it?"── natural voice ◀── streamed reply
 ```
 
-- **Works with the agents you already pay for.** Claude Code, Codex CLI, Gemini CLI, OpenCode and Cline run on your existing subscription or login. HeyAgent adds no AI bill of its own.
+- **Works with the agents you already pay for.** Claude Code, Codex CLI, Gemini CLI, OpenCode, Cline, Copilot CLI and [more](#agents-it-works-with) run on your existing subscription or login. HeyAgent adds no AI bill of its own.
 - **Free and private by default.** Wake word, speech recognition and voices all run on your machine.
 - **Natural voices, not robotic ones.** Uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), an open model whose voices sound close to commercial ones, with a different voice per agent.
 - **Synced sessions.** Each agent keeps one persistent session. Talk to Claude by voice, then run `claude --resume <id>` and continue the same conversation by typing (and the other way round).
 - **Feels like a call.** Every agent gets an injected prompt so it answers in short, spoken sentences. Replies start playing after the first sentence, you can interrupt by talking, and you don't repeat the wake word mid-conversation.
 - **Agents that work together.** Say "have Codex review this" and Claude and Codex sync up over text, with hard limits so they can't loop.
+- **Any model, from any screen.** Pick the model each agent runs on in the terminal, the web page or the bubble, including [local models](#models) from Ollama and LM Studio.
 - **Low power.** While idle, only a tiny loudness check runs on the microphone. Nothing heavy runs until someone speaks.
 - **Windows first, works everywhere.** Pure Python on top of PortAudio, so it runs in any Windows, macOS or Linux terminal.
 
 ## Quick start (Windows, macOS, Linux)
 
-You need Python 3.10+ and at least one agent CLI installed and logged in (`claude`, `codex`, `gemini`, `opencode` or `cline`).
+You need Python 3.10+ and at least one agent CLI installed and logged in ([the list](#agents-it-works-with)).
 
 ```powershell
 pip install -U "hey-agent[local]"
@@ -53,6 +54,56 @@ The first run downloads the speech models once (Whisper `small.en`, about 250 MB
 7. **Team up:** say "have Codex review this" and the agents sort it out over text, then you hear the result. See [Agents working together](#agents-working-together).
 8. **Hang up:** say "bye" or "that's all", or just stay quiet for 12 seconds.
 
+## Agents it works with
+
+| Agent | Say | Command it uses | Local models | Asks you out loud first |
+|---|---|---|---|---|
+| Claude Code | "Hey Claude" | `claude` | yes | yes |
+| Codex CLI | "Hey Codex" | `codex` | yes | no, its own settings decide |
+| Gemini CLI | "Hey Gemini" | `gemini` | no, it can't use them | no, its own settings decide |
+| OpenCode | "Hey OpenCode" | `opencode` | yes | no, its own settings decide |
+| Cline | "Hey Cline" | `cline` | yes | yes |
+| Kilo Code | "Hey Kilo" | `kilo` | yes | no, its own settings decide |
+| Copilot CLI | "Hey Copilot" | `copilot` | yes | yes |
+| Qwen Code | "Hey Qwen" | `qwen` | yes | yes |
+| Droid | "Hey Droid" | `droid` | yes | yes |
+| Pi | "Hey Pi" | `pi` | yes | yes |
+| Oh My Pi | "Hey Oh My Pi" | `omp` | yes | yes |
+| Hermes Agent | "Hey Hermes" | `hermes` | yes | for commands it finds dangerous |
+| OpenClaw | "Hey OpenClaw" | `openclaw` | yes | no, its own settings decide |
+| DeepSeek Harness | "Hey DeepSeek" | `dsh` | yes | no, it works in its own sandbox |
+
+The first five are always in the list. The others show up by themselves once their command is installed. A few need something extra:
+
+- **Hermes Agent** needs its editor support: `pip install "hermes-agent[acp]"`. Hermes Desktop is a window around the same agent, so HeyAgent talks to the `hermes` command and not to the window.
+- **Droid** needs you to sign in to Factory first, also for local models.
+- **OpenClaw** is reached through its Gateway. When that isn't running, HeyAgent runs the turn without it. With the Gateway, local models have to be set up in OpenClaw itself.
+
+## Models
+
+Every agent keeps the model you set in its own CLI until you pick another one in HeyAgent:
+
+| Where | How |
+|---|---|
+| Terminal UI | `F3` for the selected agent. Type to search, Enter to use it |
+| Web page | `S`, or the model button |
+| Bubble | Right-click, then **Model** |
+| Command line | `heyagent models claude` lists them, `heyagent models claude opus` picks one, `heyagent models claude default` goes back |
+
+The change counts from the next thing you say, and the conversation goes on. HeyAgent remembers the choice. You can also set it in the config with `model = "..."` for an agent; what you pick on screen wins.
+
+**Models on your own computer.** When [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) is running, its models are in the same list, for every agent that can use them (see the table above). They cost nothing and your code stays on your computer. Good to know:
+
+- Coding agents send long prompts. Give the model a large context (Ollama: `OLLAMA_CONTEXT_LENGTH=64000`, LM Studio: the context slider when you load it) and pick one that can use tools.
+- Most agents keep a separate conversation for local models, because the two kinds can't always read each other's history. Your other conversation is still there when you switch back.
+
+```toml
+[local_models]
+enabled = true
+ollama_url = "http://127.0.0.1:11434"     # another address or computer
+lmstudio_url = "http://127.0.0.1:1234"
+```
+
 ## Commands
 
 | Command | What it does |
@@ -65,6 +116,7 @@ The first run downloads the speech models once (Whisper `small.en`, about 250 MB
 | `heyagent ask claude "summarize the README" --speak` | Text in, reply out (and spoken). Same session as voice |
 | `heyagent voices --play` | Hear every voice. `heyagent voices --play bm_george af_heart` for a few |
 | `heyagent say "hello" --voice bm_george` | Speak any text |
+| `heyagent models claude opus` | Pick the model an agent runs on. Without the last word it lists them. See [Models](#models) |
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
 | `heyagent doctor` | Check everything is installed |
@@ -91,6 +143,7 @@ The HeyAgent bubble shows what is going on (sleeping, listening, hearing you, th
 | `Esc` | Interrupt the voice, or stop the work while the agent is thinking |
 | `Ctrl+E` | End the call |
 | `Ctrl+O` | Pick a voice for the selected agent (Enter previews, S saves) |
+| `F3` | Pick the model for the selected agent, local ones too |
 | `Ctrl+N` | Start a fresh session for the selected agent |
 | `Ctrl+B` | Open the floating bubble, or close it |
 | `F2` | Mute the microphone |
@@ -187,6 +240,7 @@ This starts HeyAgent if needed and opens the page. There is nothing to install o
 | `M` / `E` | Mute the microphone / end the call |
 | `1` to `9` | Switch agent. In a call, the call moves to that agent |
 | `V` | Pick a voice, and hear each one first |
+| `S` | Pick a model |
 | `/` | Write a message |
 | `Y` / `A` / `N` | Allow, always, deny |
 | `?` | Everything you can say and press |
@@ -214,6 +268,15 @@ HeyAgent defaults to **Kokoro** (82M parameters, Apache 2.0). It runs about 4x f
 | Gemini | `bf_emma` | British woman, polished |
 | OpenCode | `am_fenrir` | American man, deep |
 | Cline | `af_bella` | American woman, bright |
+| Kilo Code | `bm_george` | British man, classic butler |
+| Copilot CLI | `am_puck` | American man, upbeat |
+| Qwen Code | `af_nicole` | American woman, soft |
+| Droid | `af_aoede` | American woman, calm |
+| Pi | `am_echo` | American man, relaxed |
+| Oh My Pi | `bm_fable` | British man, storyteller |
+| Hermes Agent | `bm_lewis` | British man, deep |
+| OpenClaw | `bf_isabella` | British woman, warm |
+| DeepSeek Harness | `af_sarah` | American woman, clear |
 
 Other favourites: `af_bella`, `af_nicole`, `am_fenrir`, `am_puck`, `bf_isabella`, `bm_george` (very Jarvis), `bm_fable`, `bm_lewis`. Run `heyagent voices` for the list. Change a voice in the TUI with `Ctrl+O`, or in the config:
 
@@ -313,7 +376,7 @@ wake_words = ["cline", "klein", "kline"]
 
 ### Adding more agents
 
-Any number of agents can be configured, each with its own wake words, folder and voice. Types: `claude-code`, `codex`, `gemini`, `opencode`, `cline`, and `anthropic` (Claude through the API directly, pay per use, `pip install "hey-agent[anthropic]"`, defaults to `claude-opus-5-5`):
+Any number of agents can be configured, each with its own wake words, folder and voice. Types: `claude-code`, `codex`, `gemini`, `opencode`, `cline`, `kilo`, `copilot`, `qwen`, `droid`, `pi`, `omp`, `hermes`, `openclaw`, `dsh`, and `anthropic` (Claude through the API directly, pay per use, `pip install "hey-agent[anthropic]"`, defaults to `claude-opus-5-5`):
 
 ```toml
 [agents.jarvis]
@@ -327,9 +390,9 @@ voice = "bm_george"
 
 **Claude Code** asks you by voice before it runs commands, edits or writes files, searches the web, fetches web pages or uses MCP tools (`approvals = "voice"`, the default). HeyAgent does this with a Claude Code `PreToolUse` hook that it passes with `--settings`, so your own settings and hooks still apply. It needs Claude Code 2.1.139 or newer (`claude update`). Harmless commands like `git status` or `ls` don't ask. If the HeyAgent daemon isn't running, the hook stays out of the way. Turn it off with `approvals = "off"` under `[general]` or per agent, and change how long it waits for your answer with `approval_timeout` (seconds, default 90; no answer counts as "no"). Answer by voice, with the Y / A / N keys on the card, or by typing in the message box: "yes" or "yes always" approves, anything else says no and passes your words on to the agent.
 
-The other CLIs (Codex, Gemini, OpenCode, Cline) don't offer a way for another program to answer their permission prompts in headless mode yet, so for them HeyAgent follows their own permission settings. By default Claude Code, Codex and Gemini only do what their own settings already allow (reading, mostly). To let an agent edit files or run commands by voice, pass its usual flags in `extra_args`, for example `["--permission-mode", "acceptEdits"]` for Claude Code, `["--full-auto"]` for Codex or `["--approval-mode", "auto_edit"]` for Gemini, or `["--auto"]` for OpenCode. Only do this in folders you're happy for it to change.
+**Cline, Copilot, Qwen Code, Droid, Oh My Pi, Hermes Agent and Pi** ask the same way, about whatever they themselves would ask you in a terminal. Pi never asks by itself, so HeyAgent adds the question for everything but reading and searching. With `approvals = "off"`, Cline and Pi go ahead without asking, and the others may only do what their own settings allow.
 
-**Heads up about Cline:** when it runs headless, Cline auto-approves everything ("yolo" mode) by default. Point its `workdir` at a project you trust, or add `extra_args = ["--auto-approve", "false"]`.
+**Codex, Gemini, OpenCode, Kilo Code, OpenClaw and DeepSeek Harness** follow their own permission settings. By default Codex and Gemini only do what those already allow (reading, mostly). To let an agent edit files or run commands by voice, pass its usual flags in `extra_args`, for example `["--full-auto"]` for Codex, `["--approval-mode", "auto_edit"]` for Gemini or `["--auto"]` for OpenCode (for Claude Code without the questions: `["--permission-mode", "acceptEdits"]`). Only do this in folders you're happy for it to change.
 
 ### Always-on wake word models (optional)
 
@@ -407,7 +470,8 @@ mic, minus the wake word.
 src/heyagent/
   engine.py          the voice loop: idle -> listening -> thinking -> speaking, barge-in
   team.py            messages between agents, and the limits that keep them from looping
-  agents/            one adapter per agent CLI: claude-code, codex, gemini, opencode, cline, anthropic
+  agents/            one adapter per agent CLI, and acp.py for all that speak the Agent Client Protocol
+  models.py          the models of Ollama and LM Studio, and names of models
   speech/vad.py      the low-power loudness gate and turn detection
   speech/wake.py     "hey <agent>" matching (whisper) and openWakeWord
   speech/stt.py      faster-whisper (local) / OpenAI (cloud)

@@ -414,3 +414,23 @@ def test_ctrl_b_opens_and_closes_the_bubble():
         assert [k for k in app.query(Key) if k.action == "bubble"][0].display
 
     with_app(check, size=(160, 40), toggle_bubble=toggle)
+
+
+def test_the_selected_agent_is_in_view_however_many_there_are():
+    async def run(size, kind):
+        client = FakeClient()
+        first = client.hello["agents"][0]
+        client.hello["agents"] = [{**first, "name": f"a{i}", "label": f"Agent {i}"} for i in range(20)]
+        client.hello["selected"] = "a0"
+        app = HeyAgentApp(client)
+        async with app.run_test(size=size) as pilot:
+            app.select_agent("a19")
+            await pilot.pause(0.4)
+            last = next(w for w in app.query(kind) if w.agent_name == "a19")
+            assert app.screen.find_widget(last).visible_region.area == last.outer_size.area > 0
+            info = app.query_one("#side-info")
+            assert kind is AgentTab or app.screen.find_widget(info).visible_region.area == info.outer_size.area
+            client.close()
+
+    asyncio.run(run((120, 32), AgentRow))
+    asyncio.run(run((62, 30), AgentTab))

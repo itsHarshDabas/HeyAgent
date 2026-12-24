@@ -42,11 +42,22 @@ TYPE_COLORS = {
     "opencode": "#f5b83d",
     "kilo": "#c9e265",
     "cline": "#a78bfa",
+    "copilot": "#94a3ff",
+    "qwen": "#e06cf5",
+    "droid": "#f97316",
+    "pi": "#f472b6",
+    "omp": "#fb7185",
+    "hermes": "#d6b98c",
+    "openclaw": "#ef4444",
+    "dsh": "#22d3ee",
 }
 FALLBACK = ["#f472b6", "#22d3ee", "#fb923c", "#84cc16", "#e879f9"]
 
 # Three cells per icon. Plain text characters, none that a terminal could turn into an emoji.
-TYPE_GLYPHS = {"claude-code": " ✻ ", "anthropic": " ✻ ", "codex": " ›_", "gemini": " ✦ ", "opencode": "‹/›", "kilo": " ┠‹", "cline": "■ ■"}
+TYPE_GLYPHS = {
+    "claude-code": " ✻ ", "anthropic": " ✻ ", "codex": " ›_", "gemini": " ✦ ", "opencode": "‹/›", "kilo": " ┠‹", "cline": "■ ■",
+    "copilot": " ∞ ", "qwen": " Q ", "droid": " ◈ ", "pi": " π ", "omp": "‹π›", "hermes": " ☿ ", "openclaw": "╱╱╱", "dsh": " ≈ ",
+}
 STAGE_ICONS = {"claude-code": "claude", "anthropic": "claude"}  # the others go by their type
 
 INSTALL = {
@@ -56,6 +67,14 @@ INSTALL = {
     "opencode": "npm install -g opencode-ai",
     "kilo": "npm install -g @kilocode/cli",
     "cline": "npm install -g cline",
+    "copilot": "npm install -g @github/copilot",
+    "qwen": "npm install -g @qwen-code/qwen-code",
+    "droid": "npm install -g droid",
+    "pi": "npm install -g @earendil-works/pi-coding-agent",
+    "omp": "npm install -g @oh-my-pi/pi-coding-agent",
+    "hermes": "pip install 'hermes-agent[acp]'",
+    "openclaw": "npm install -g openclaw",
+    "dsh": "npm install -g @deepseek-ai/dsh",
 }
 
 STATE_LABEL = {
