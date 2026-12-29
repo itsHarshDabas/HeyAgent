@@ -236,6 +236,22 @@ def test_a_call_the_agent_gave_up_on_is_not_done_later(agent):
     assert [t for t, _ in a.driven()] == ["list_windows"]
 
 
+@pytest.mark.parametrize("over,ended", [(True, []), (False, [1])])
+def test_a_driver_that_is_gone_is_an_error_only_while_the_agent_is_there(agent, monkeypatch, over, ended):
+    a = agent()
+    codes = []
+    a.gate.over = True  # keeps the gate that runs out of this
+    a.driver.kill()
+    a.driver.wait()
+    monkeypatch.setattr(gate.os, "_exit", codes.append)
+    late = gate.Gate(a.driver, a, a.pointer, agent="codex", mode=APPROVE_ALL)
+    late.over = over
+    late._calls.put({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "click", "arguments": {}}})
+    late._calls.put(None)
+    late._work()
+    assert codes == ended
+
+
 def test_the_whole_program_runs(tmp_path):
     command = [sys.executable, "-m", "heyagent.cursor.gate", "--agent=claude", "--name=Claude Code", "--color=#e07a5f",
                "--mode=read-only", f"--home={tmp_path}", "--", sys.executable, DRIVER]

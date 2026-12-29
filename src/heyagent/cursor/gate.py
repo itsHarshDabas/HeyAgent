@@ -147,8 +147,10 @@ class Gate:
         while (msg := self._calls.get()) is not None:
             try:
                 self._call(msg)
-            except OSError:
-                os._exit(1)  # one of the two is gone
+            except OSError:  # one of the two is gone
+                if self.over:
+                    return  # as it should be: the driver is stopped once the agent went away
+                os._exit(1)
             except Exception as e:  # never leave the agent without an answer
                 self._refuse(msg["id"], f"HeyAgent could not do that: {e}")
 
