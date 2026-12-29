@@ -30,6 +30,9 @@ C = computer.TOOL_PREFIX
     ("run_script", {"script": "cua.click()"}, computer.ACT),
     ("click", {"element_token": "s1:3", "delivery_mode": "foreground"}, computer.TAKEOVER),
     ("click", {"x": 5, "y": 5, "target": {"kind": "desktop", "display_id": "primary"}}, computer.TAKEOVER),
+    ("click", {"x": 5, "y": 5, "scope": "desktop"}, computer.TAKEOVER),
+    ("hover", {"x": 5, "y": 5, "scope": "desktop"}, computer.TAKEOVER),
+    ("hover", {"x": 5, "y": 5, "pid": 1}, computer.READ),
     # packed tool surface
     ("computer", {}, computer.READ),
     ("computer", {"stop": True}, computer.READ),
@@ -73,14 +76,18 @@ def test_claude_gets_the_mcp_server_only_when_enabled(tmp_path):
     args = _claude(tmp_path).build_args(None)
     f = args[args.index("--mcp-config") + 1]
     server = json.loads(open(f, encoding="utf-8").read())["mcpServers"]["cua"]
-    assert server["args"] == ["mcp"]
+    assert server["args"][:2] == ["-m", "heyagent.cursor.gate"] and server["args"][-1] == "mcp"
+    assert "--agent=claude" in server["args"] and "--mode=ask" in server["args"]
     prompt = args[args.index("--append-system-prompt") + 1]
     assert "background" in prompt
 
 
-def test_no_computer_use_without_voice_approvals(tmp_path):
-    a = _claude(tmp_path, general={**DEFAULTS["general"], "approvals": "off"})
-    assert "--mcp-config" not in a.build_args(None)
+def test_with_a_gate_claude_code_does_not_ask_too(monkeypatch):
+    monkeypatch.setenv(computer.GATED, "1")
+    monkeypatch.setenv("HEYAGENT_READ_ONLY", "1")  # the gate keeps to that as well
+    out = io.StringIO()
+    hook_main(io.StringIO(json.dumps({"tool_name": C + "click", "tool_input": {"element_token": "s:1"}})), out)
+    assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 
 def test_reading_the_screen_is_allowed_without_a_daemon():

@@ -19,6 +19,7 @@ from typing import IO, Any
 
 from heyagent import computer
 from heyagent.agents.activity import describe_tool
+from heyagent.permissions import READ_ONLY_REASON
 
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 # Commands that only look, which Claude Code runs without asking. For these we stay silent; anything
@@ -61,8 +62,6 @@ def needs_approval(data: dict[str, Any]) -> bool:
     return True
 
 
-READ_ONLY_REASON = ("The user has put you in read-only mode: you can look at things, not change them. Don't try another "
-                    "way. Tell them what you would do, and that they can change the permission in HeyAgent.")
 # What Claude Code may still use in read-only mode, besides commands that only look. Everything else is
 # refused, also a tool that doesn't exist yet. Web pages are too: an address can carry your files away.
 READING_TOOLS = {"Read", "Glob", "Grep", "LS", "LSP", "NotebookRead", "WebSearch", "TodoWrite", "TaskCreate", "TaskGet",
@@ -146,6 +145,10 @@ def main(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
     except ValueError:
         timeout = 90.0
     tool = str(data.get("tool_name", ""))
+    if computer.is_computer_tool(tool) and os.environ.get(computer.GATED):
+        stdout.write(json.dumps(_output("allow", "HeyAgent asks about this itself")))
+        stdout.flush()
+        return 0
     if os.environ.get("HEYAGENT_READ_ONLY"):
         if not only_reads(data):
             stdout.write(json.dumps(_output("deny", READ_ONLY_REASON)))
@@ -173,7 +176,11 @@ def main(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
         if os.environ.get("HEYAGENT_APPROVE_ALWAYS_ANSWERS"):  # for an agent without rules of its own
             stdout.write(json.dumps(_output("allow", "It only looks")))
         return 0
-    result = ask_daemon(data, agent, timeout)
+    if tool in ("Bash", "PowerShell") and computer.moves_the_mouse(str((data.get("tool_input") or {}).get("command", ""))):
+        result = ask_daemon(data, agent, timeout, summary="take over your mouse and keyboard with a script",
+                            tool_key=f"{tool}:takeover", once=True)
+    else:
+        result = ask_daemon(data, agent, timeout)
     if result is not None:
         stdout.write(json.dumps(result))
         stdout.flush()

@@ -13,6 +13,9 @@ VOICE_CALL_PROMPT = (
     "Start with the answer itself. Never announce that you are about to answer or look something up "
     "('One sec', 'Let me check', 'Give me a moment'): HeyAgent says that for you when it takes long. "
     "Ask a short clarifying question when the request is ambiguous. "
+    "Never move the user's mouse or type with their keyboard, also not through a script. If a task needs that and you "
+    "have no computer tools of your own, tell them they can turn on computer use in HeyAgent, which gives you your own "
+    "cursor. "
     "Do not say you are an AI text model or that you cannot hear; just carry the conversation."
 )
 

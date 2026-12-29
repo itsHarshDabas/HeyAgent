@@ -7,6 +7,7 @@ import os
 import re
 from typing import Any
 
+from heyagent import computer
 from heyagent.agents.acp import AcpAgent
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
@@ -35,7 +36,7 @@ class _Settings:
     def extra_env(self) -> dict[str, str]:
         server, name = self.local  # type: ignore[attr-defined]
         mode = self.permission  # type: ignore[attr-defined]
-        if not server and mode not in RULES:
+        if not server and mode not in RULES and not self.computer_use:  # type: ignore[attr-defined]
             return {}
         try:
             config = json.loads(os.environ.get(self.config_env) or "{}")
@@ -50,13 +51,21 @@ class _Settings:
                             "apiKey": server_token(server)},
                 "models": {name: {"name": name}},
             }
-        if mode in RULES:
-            config.setdefault("agent", {})[AGENT[mode]] = {"mode": "primary", "permission": RULES[mode]}
-            config["permission"] = RULES[mode]  # for the helpers it starts
+        rules = RULES.get(mode)
+        if self.computer_use:  # type: ignore[attr-defined]
+            # It asks you itself, so OpenCode doesn't have to, and it can wait as long as you need.
+            config.setdefault("mcp", {})[computer.SERVER] = {
+                "type": "local", "command": self.computer_gate(), "enabled": True, "timeout": 600_000,  # type: ignore[attr-defined]
+                "environment": computer.env(self.cfg.get("computer_use"))}  # type: ignore[attr-defined]
+            rules = {**rules, f"{computer.SERVER}_*": "allow"} if rules else None
+        if rules:
+            config.setdefault("agent", {})[AGENT[mode]] = {"mode": "primary", "permission": rules}
+            config["permission"] = rules  # for the helpers it starts
         return {self.config_env: json.dumps(config)}
 
 
 class OpenCodeAsking(_Settings, AcpAgent):
+    computer_in_session = False  # it is in the settings already
     default_command = "opencode"
     acp_args = ("acp",)
     local_sessions_apart = False
@@ -72,6 +81,7 @@ class OpenCodeAsking(_Settings, AcpAgent):
 class OpenCodeAgent(_Settings, CliAgent):
     type_name = "opencode"
     default_command = "opencode"
+    takes_computer = True
     usual_permission = (OWN, OWN)
     permission_switches = ("--auto",)
     permission_notes = {READ_ONLY: "Reads and searches files. It can't run any command then, not even git status",

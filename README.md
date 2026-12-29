@@ -129,7 +129,7 @@ Not every agent can keep to every mode. HeyAgent shows that instead of pretendin
 - **DeepSeek Harness** fixes this when a conversation begins, so another mode starts a new one. It asks for what its read-only sandbox blocks.
 - **Gemini, OpenCode, Kilo Code, Copilot and Pi** can't run any command in read-only mode, not even `git status`. The others can still run commands that only look.
 - Until you pick a mode, Codex, Gemini, OpenCode, Kilo Code and DeepSeek Harness go by their own settings.
-- Claude's [computer use](#computer-use-let-claude-see-and-use-your-apps) only works with "Ask for approval".
+- [Computer use](#computer-use-let-agents-see-and-use-your-apps) goes by the same mode, whichever agent it is.
 
 ## New session
 
@@ -149,6 +149,7 @@ Start fresh when an agent should forget the conversation: `Ctrl+N` in the termin
 | `heyagent say "hello" --voice bm_george` | Speak any text |
 | `heyagent models claude opus` | Pick the model an agent runs on. Without the last word it lists them. See [Models](#models) |
 | `heyagent permissions claude read-only` | Pick what an agent may do. Without the last word it lists the modes. See [Permissions](#permissions) |
+| `heyagent computer on` | Let agents see and use your apps, each with its own colored cursor (`off` stops it, `cursors` shows them). See [Computer use](#computer-use-let-agents-see-and-use-your-apps) |
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
 | `heyagent doctor` | Check everything is installed |
@@ -463,41 +464,46 @@ engine = "openwakeword"
 openwakeword_models = { claude = "C:/models/hey_claude.onnx", codex = "C:/models/hey_codex.onnx" }
 ```
 
-## Computer use (let Claude see and use your apps)
+## Computer use (let agents see and use your apps)
 
-HeyAgent can let Claude Code read what's on your screen and work your apps with **its own cursor**, separate from
-yours, through [Cua Driver](https://github.com/trycua/cua) (free, open source, MIT). Ask "Hey Claude, what does
-the error in that dialog say?" or "Hey Claude, open Notepad and write my standup notes".
+HeyAgent can let your agents read what's on your screen and work your apps, each with **a cursor of its own** in its
+own color: orange for Claude, green for Codex, blue for Gemini and so on. Your real mouse stays yours. Ask "Hey
+Claude, what does the error in that dialog say?" or "Hey Codex, open Notepad and write my standup notes".
 
-It is **off by default**. To turn it on:
+![Claude's and Codex's own cursors at work](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/cursors.png)
+
+It works through [Cua Driver](https://github.com/trycua/cua) (free, open source, MIT) and is **off by default**. To
+turn it on:
 
 ```powershell
 irm https://cua.ai/driver/install.ps1 | iex     # Windows. macOS / Linux: see the Cua Driver README
+heyagent computer on
 ```
 
-```toml
-[computer_use]
-enabled = true
-```
-
-Run `heyagent doctor` to check that `cua-driver` is found, then restart HeyAgent (`heyagent stop`, then `heyagent`).
+Then restart HeyAgent (`heyagent stop`, then `heyagent`). `heyagent computer` tells you whether it is ready, and
+`heyagent computer cursors` shows what the cursors look like (Windows; on macOS and Linux you see the ones Cua Driver
+draws). `color = "#ff8800"` under `[agents.claude]` gives an agent another color.
 
 **How it stays safe**
 
 - **Looking is free, acting asks.** Screenshots and reading an app's text run without a question. Every click,
-  keystroke or app launch is asked out loud first, for example "Claude wants to click "Save", type "hello" and
+  keystroke or app launch is asked out loud first, for example "Codex wants to click "Save", type "hello" and
   press enter. Yes or no?" Say "yes, always" to stop being asked for that kind of action for the rest of the call.
-- **Your mouse stays yours.** Claude acts in the background: its clicks and typing go straight to the app, so your
-  real pointer and the window you're using are left alone, and a separate agent cursor shows where it's working.
-- **Taking over always asks.** Some apps don't accept background input (web pages in Chrome or Edge, Electron
-  apps like VS Code, Slack or Discord, terminals, and windows covered by others). For those Claude has to borrow
-  your real mouse and keyboard for a moment. HeyAgent asks every time ("Claude wants to take over your mouse and
-  keyboard for a moment to click "Send". Yes or no?"), and "yes, always" never covers it.
-- **Needs voice approvals.** Computer use only turns on with `approvals = "voice"`, and only for Claude Code.
-  Say "no" to refuse one action. Press `Ctrl+E` (end the call) to stop Claude right away; that also forgets
-  every "yes, always".
+  With "Approve all" you are not asked, and with "Read-only" the agent can look and not touch.
+- **Your mouse stays yours.** Agents act in the background: their clicks and typing go straight to the app, so your
+  real pointer is left alone. A click on a point of the whole screen would move it, so HeyAgent refuses those and
+  sends the agent to the window instead. The desktop with its icons counts as a window.
+- **Borrowing your mouse always asks.** Some apps don't take background input (web pages in Chrome or Edge, Electron
+  apps like VS Code, Slack or Discord, terminals, and windows covered by others). For those the agent has to borrow
+  your real mouse and keyboard for a moment. HeyAgent asks every time, also with "Approve all", and "yes, always"
+  never covers it. With `real_mouse = "never"` under `[computer_use]` it is refused without a question.
+- Say "no" to refuse one action. Press `Ctrl+E` (end the call) to stop the agent right away; that also forgets every
+  "yes, always".
 
-Keyboard focus is shared, so Claude can't type into one app while you type into another.
+**Which agents:** all except Pi and OpenClaw, which take no tools from HeyAgent, and Claude through the API. Gemini
+doesn't have it in "Read-only". While it is on, Gemini asks you out loud about its other work too.
+
+Keyboard focus is shared, so an agent can't type into one app while you type into another.
 
 ## Running at startup (Windows)
 
@@ -538,6 +544,8 @@ src/heyagent/
   speech/early.py    recognizing speech while the pause that ends your turn runs
   speech/tts.py      Kokoro / Piper / system voice (local), OpenAI / ElevenLabs (cloud)
   speech/audio.py    mic capture, interruptible playback, sentence streaming
+  computer.py        which screen tools only look, which act, and which would take your mouse
+  cursor/            the agents' own cursors, and the gate between an agent and Cua Driver
   approve.py         Claude Code hook that turns permission prompts into spoken yes/no questions
   agents/activity.py turns tool calls into short lines like "Running npm test"
   control.py         localhost JSON-lines channel between daemon and TUI (token protected)
