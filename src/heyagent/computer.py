@@ -7,7 +7,8 @@ agent cursor. Some targets (browser page content, Electron apps, terminals, cove
 "foreground" delivery, which briefly takes over the real mouse and keyboard.
 
 HeyAgent's part:
-  * hand the MCP server to Claude Code (`--mcp-config`), only when `[computer_use] enabled = true`
+  * hand the MCP server to every agent that takes one, only when `[computer_use] enabled = true`. It goes
+    through cursor/gate.py, which keeps to the rules below and shows the agent's own cursor
   * sort every call into read (runs without asking), act (asks out loud) and takeover (asks out
     loud every time; "yes, always" never covers it)
   * turn calls into short spoken requests like "click Save in Notepad"
@@ -16,12 +17,18 @@ HeyAgent's part:
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
+from heyagent import paths
+
 SERVER = "cua"
 TOOL_PREFIX = f"mcp__{SERVER}__"
+
+GATED = "HEYAGENT_COMPUTER_GATE"  # set for an agent whose server is ours, which asks by itself
 
 READ, ACT, TAKEOVER = "read", "act", "takeover"
 
@@ -30,21 +37,24 @@ DEFAULTS: dict[str, Any] = {
     "command": "cua-driver",
     "args": ["mcp"],
     "env": {},
+    # What only works with your real mouse: "ask" you every time, or "never" do it.
+    "real_mouse": "ask",
 }
 
 PROMPT = (
-    "You can see and use the apps on the user's computer through the cua tools. Read the screen with "
-    "get_window_state, get_desktop_state or zoom, and act on elements by element_token. Always use "
-    'delivery_mode "background" so the user keeps their own mouse and keyboard; only retry an action '
-    'with delivery_mode "foreground" when the tool says background_unavailable. Every click and keystroke '
-    "is approved by the user out loud, so batch the steps you already know into one call and say in a few "
-    "words what you are about to do."
+    "You can see and use the apps on the user's computer through the cua tools, with a mouse cursor of your own. The "
+    "user's real mouse is theirs: never move it, also not with a script or another program. Find a window with "
+    "list_windows, read it with get_window_state, and act on its elements by element_token, or by pid, window_id and "
+    "that window's own x and y. The Windows desktop is a window too, \"Program Manager\" of explorer.exe. Actions "
+    'go to a window in the background; only retry one with delivery_mode "foreground" when the tool says '
+    "background_unavailable, because that borrows the user's mouse and keyboard. Clicks and keystrokes can be asked "
+    "about out loud, so batch the steps you already know into one call and say in a few words what you are about to do."
 )
 
 # Tools that only look. Everything not listed (and not matching the read prefixes) asks first.
 _READ_TOOLS = {
     "zoom", "screenshot", "verify_state", "status", "doctor", "describe", "get_guide", "start_session",
-    "end_session", "check_permissions", "move_cursor", "set_agent_cursor_enabled", "set_agent_cursor_motion",
+    "end_session", "check_permissions", "health_report", "parse_visual_regions", "hover", "move_cursor", "set_agent_cursor", "set_agent_cursor_enabled", "set_agent_cursor_motion",
     "set_agent_cursor_theme", "history_status", "history_query",
 }
 _READ_PREFIXES = ("get_", "list_", "describe", "browser_get", "check_")
@@ -54,7 +64,9 @@ _VERBS = {
     "type_text": "type", "type": "type", "set_value": "fill in", "press_key": "press", "hotkey": "press",
     "key": "press", "scroll": "scroll", "drag": "drag", "mouse_drag": "drag", "launch_app": "open",
     "invoke_menu": "use the menu", "run_script": "run a script on your screen", "run_steps": "do",
-    "bring_to_front": "bring a window to the front", "browser_navigate": "open a page in the browser",
+    "bring_to_front": "bring a window to the front", "kill_app": "force an app to quit",
+    "set_window_frame": "move or resize a window", "clipboard_read": "read your clipboard",
+    "clipboard_write": "change your clipboard", "browser_cdp": "work in your browser", "hover": "move the mouse", "browser_navigate": "open a page in the browser",
     "browser_click": "click", "browser_type": "type", "browser_prepare": "attach to your browser",
     "start_recording": "start recording the screen", "stop_recording": "stop recording the screen",
     "mouse_button_down": "hold the mouse button", "close_window": "close a window",
@@ -73,22 +85,45 @@ def is_computer_tool(name: str) -> bool:
     return (name or "").startswith(TOOL_PREFIX)
 
 
+_TOOLS = r"(?:get|list|browser|clipboard)_\w+|" + "|".join(sorted(
+    {"click", "hover", "drag", "scroll", "type_text", "press_key", "set_value", "launch_app", "kill_app", "run_steps",
+     "bring_to_front", "set_window_frame", "invoke_menu", "apps", "computer", "browser", "zoom"}))
+_OUR_CALL = re.compile(rf"(?:mcp__)?{SERVER}(?:__|[_/.-]|: ?)(?:{_TOOLS})|(?:{_TOOLS}) \({SERVER}(?: MCP Server)?\)")
+
+
+def is_our_call(title: str) -> bool:
+    """Whether an agent asks about a tool of ours. The whole title has to be the name of one: a file or a
+    command can have such a name in it."""
+    return bool(_OUR_CALL.fullmatch(title.strip()))
+
+
 def driver_path(cfg: dict[str, Any] | None) -> str | None:
     return shutil.which(str(settings(cfg)["command"]))
 
 
-def write_mcp_config(cfg: dict[str, Any] | None, folder: Path) -> Path:
-    """A Claude Code --mcp-config file with the Cua Driver server (merged with the user's own servers)."""
+def gate(cfg: dict[str, Any] | None, *, agent: str, name: str, color: str, mode: str, timeout: float) -> list[str]:
+    """The command of the MCP server for one agent. Slashes the same way everywhere, because it ends up in
+    JSON, TOML and command lines."""
     s = settings(cfg)
-    server: dict[str, Any] = {"type": "stdio", "command": driver_path(cfg) or str(s["command"]),
-                              "args": [str(a) for a in s.get("args", [])]}
-    if s.get("env"):
-        server["env"] = {str(k): str(v) for k, v in s["env"].items()}
-    f = folder / "computer-use-mcp.json"
+    return [Path(sys.executable).as_posix(), "-m", "heyagent.cursor.gate", f"--agent={agent}", f"--name={name}",
+            f"--color={color}", f"--mode={mode or 'ask'}", f"--timeout={timeout:g}", f"--real-mouse={s['real_mouse']}",
+            f"--home={paths.config_dir().resolve().as_posix()}", "--",
+            Path(driver_path(cfg) or str(s["command"])).as_posix(), *(str(a) for a in s.get("args", []))]
+
+
+def env(cfg: dict[str, Any] | None) -> dict[str, str]:
+    return {str(k): str(v) for k, v in (settings(cfg).get("env") or {}).items()}
+
+
+def write_mcp_config(command: list[str], environment: dict[str, str], file: Path) -> Path:
+    """A Claude Code --mcp-config file with that server (merged with the user's own servers)."""
+    server: dict[str, Any] = {"type": "stdio", "command": command[0], "args": command[1:]}
+    if environment:
+        server["env"] = environment
     text = json.dumps({"mcpServers": {SERVER: server}}, indent=2)
-    if not f.exists() or f.read_text(encoding="utf-8") != text:
-        f.write_text(text, encoding="utf-8")
-    return f
+    if not file.exists() or file.read_text(encoding="utf-8") != text:
+        file.write_text(text, encoding="utf-8")
+    return file
 
 
 # ------------------------------------------------------------------ classification
@@ -102,13 +137,24 @@ def _walk(value: Any):
             yield from _walk(v)
 
 
-def _takes_over(inp: Any) -> bool:
-    """Foreground delivery or desktop-wide input uses the user's real mouse / keyboard."""
+def on_the_desktop(inp: Any) -> bool:
+    """Input at a point of the whole screen instead of in a window. That always moves the real mouse, and
+    leaves it there."""
     for d in _walk(inp):
-        if str(d.get("delivery_mode", "")).lower() == "foreground":
-            return True
         target = d.get("target")
         if isinstance(target, dict) and str(target.get("kind", "")).lower() == "desktop":
+            return True
+        if str(d.get("scope", "")).lower() == "desktop":
+            return True
+    return False
+
+
+def _takes_over(inp: Any) -> bool:
+    """Foreground delivery or desktop-wide input uses the user's real mouse / keyboard."""
+    if on_the_desktop(inp):
+        return True
+    for d in _walk(inp):
+        if str(d.get("delivery_mode", "")).lower() == "foreground":
             return True
         if d.get("grant") == "existing-profile":
             return True
@@ -149,7 +195,7 @@ def classify(tool_name: str, tool_input: dict[str, Any] | None) -> str:
     """READ (no question), ACT (ask once, "always" allowed) or TAKEOVER (ask every time)."""
     tool = tool_name[len(TOOL_PREFIX):] if is_computer_tool(tool_name) else tool_name
     inp = tool_input or {}
-    if _takes_over(inp):
+    if _takes_over(inp) and not tool.startswith(_READ_PREFIXES):
         return TAKEOVER
     if tool == "apps":
         return ACT if inp.get("launch") else READ
@@ -159,6 +205,19 @@ def classify(tool_name: str, tool_input: dict[str, Any] | None) -> str:
     if tool in ("browser", "recording", "run_steps"):
         return READ if steps and all(_is_read_tool(t) for t, _ in steps) else ACT
     return READ if _is_read_tool(tool) else ACT
+
+
+# How a script moves your mouse or types with your keyboard.
+_BY_SCRIPT = re.compile(r"SetCursorPos|Cursor\]?::Position|mouse_event|keybd_event|SendInput|SendKeys|pyautogui|pynput"
+                        r"|pydirectinput|autohotkey|nircmd|xdotool|ydotool|cliclick|robotjs", re.IGNORECASE)
+
+
+def moves_the_mouse(command: str) -> bool:
+    return bool(_BY_SCRIPT.search(command))
+
+
+def only_looks(tool: str, inp: dict[str, Any] | None) -> bool:
+    return classify(TOOL_PREFIX + tool, inp) == READ
 
 
 def _quote(text: Any, limit: int = 40) -> str:
@@ -211,7 +270,7 @@ def describe(tool_name: str, tool_input: dict[str, Any] | None) -> str:
         return f"open {inp['launch']}" if inp.get("launch") else "look at your open apps"
     if tool == "computer" and not inp.get("actions"):
         return "let go of the app" if inp.get("stop") else "look at your screen"
-    if _is_read_tool(tool) and tool not in ("run_steps",):
+    if classify(tool_name, inp) == READ:
         return "look at your screen"
     request = _join([_phrase(t, a) for t, a in _steps(tool, inp)])
     if classify(tool_name, inp) == TAKEOVER:

@@ -30,16 +30,11 @@ class ClaudeCodeAgent(CliAgent):
     local_sessions_apart = True  # the API refuses thinking that another server wrote into the session
     chunk_joiner = ""  # the text arrives in small pieces, so speaking can start with the first sentence
     keep_open = True
+    takes_computer = True
     permission_flags = ("--permission-mode", "--permission-prompts", "--permission-prompt-tool")
     permission_switches = ("--dangerously-skip-permissions",)
     _warned_old = False
     _say_default = False
-
-    @property
-    def computer_use(self) -> bool:
-        """Screen reading + app control through Cua Driver. Only with voice approvals, so every click
-        and keystroke is asked out loud first."""
-        return computer.enabled(self.cfg.get("computer_use")) and self.asks
 
     def own_rules(self) -> bool:
         return super().own_rules() or self._own_settings("permissions", "defaultMode") in (
@@ -85,23 +80,16 @@ class ClaudeCodeAgent(CliAgent):
         elif self.asks:
             args += ["--settings", str(self.approval_settings_file())]
         if self.computer_use:
-            args += ["--mcp-config", str(computer.write_mcp_config(self.cfg.get("computer_use"), paths.data_dir()))]
+            # The server asks you itself, so Claude Code doesn't have to. A file for each agent: the server knows
+            # whose cursor it moves.
+            args += ["--mcp-config", str(computer.write_mcp_config(
+                self.computer_gate(), computer.env(self.cfg.get("computer_use")),
+                paths.data_dir() / f"{self.name}-computer-use.json")),
+                "--allowedTools", f"mcp__{computer.SERVER}"]
         return args
 
     def build_input(self, text: str, session_id: str | None) -> str:
         return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
-
-    def check(self) -> tuple[bool, str]:
-        ok, detail = super().check()
-        cu = self.cfg.get("computer_use")
-        if ok and computer.enabled(cu):
-            if not self.asks:
-                detail += "; computer use is OFF because it needs the permission \"ask\""
-            elif computer.driver_path(cu):
-                detail += f"; computer use via {computer.driver_path(cu)}"
-            else:
-                detail += f"; computer use: '{computer.settings(cu)['command']}' not found (install Cua Driver)"
-        return ok, detail
 
     def extra_env(self) -> dict[str, str]:
         env = {
@@ -112,6 +100,8 @@ class ClaudeCodeAgent(CliAgent):
         }
         if self.permission == READ_ONLY:
             env["HEYAGENT_READ_ONLY"] = "1"
+        if self.computer_use:
+            env[computer.GATED] = "1"
         server, name = self.local
         if server:
             env |= {

@@ -7,24 +7,46 @@ conversations in the same place.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import threading
 from typing import Any
 
+from heyagent import computer
 from heyagent.agents.acp import CLIENT, STOP_S, AcpAgent, Connection, RpcError
 from heyagent.agents.activity import describe_tool
-from heyagent.agents.base import MESSAGE_END
+from heyagent.agents.base import MESSAGE_END, CliAgent
 from heyagent.models import server_url
 
 
 SANDBOX = "danger-full-access"
 
 
+def _toml(value: str) -> str:
+    # Without double quotes where possible: these go through cmd.exe on Windows.
+    return f"'{value}'" if "'" not in value else json.dumps(value, ensure_ascii=False)
+
+
+def computer_settings(agent: CliAgent) -> list[str]:
+    """Codex takes a server as settings. It asks you itself, so Codex doesn't have to, and it can wait as
+    long as you need."""
+    if not agent.computer_use:
+        return []
+    command, *args = agent.computer_gate()
+    server = f"mcp_servers.{computer.SERVER}"
+    env = computer.env(agent.cfg.get("computer_use"))
+    rows = {"command": _toml(command), "args": f"[{','.join(map(_toml, args))}]",
+            "default_tools_approval_mode": _toml("approve"), "tool_timeout_sec": "600",
+            **{f"env.{k}": _toml(v) for k, v in env.items()}}
+    return [x for key, value in rows.items() for x in ("-c", f"{server}.{key}={value}")]
+
+
 class CodexAsking(AcpAgent):
     default_command = "codex"
     sign_in = "Run `codex login` in a terminal."
+    takes_computer = True
 
     @property
     def extra_args(self) -> list[str]:
@@ -36,7 +58,7 @@ class CodexAsking(AcpAgent):
         return out + [a for a in args if a.startswith(("--config=", "--enable=", "--disable="))]
 
     def build_args(self, session_id: str | None) -> list[str]:
-        return ["app-server"]
+        return ["app-server", *computer_settings(self)]
 
     def extra_env(self) -> dict[str, str]:
         server = self.local[0]

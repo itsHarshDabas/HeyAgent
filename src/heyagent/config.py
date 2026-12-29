@@ -123,14 +123,16 @@ DEFAULTS: dict[str, Any] = {
         # The HeyAgent icon next to the clock on Windows, there for as long as HeyAgent runs.
         "enabled": True,
     },
-    # Let Claude Code read the screen and use your apps with its own cursor, through Cua Driver
-    # (free, open source: https://github.com/trycua/cua). Off by default. Needs approvals = "voice":
-    # looking is free, every click / keystroke is asked out loud first.
+    # Let agents read the screen and use your apps, each with a cursor of its own, through Cua Driver
+    # (free, open source: https://github.com/trycua/cua). Off by default. Looking is free, every click and
+    # keystroke is asked out loud first, unless you picked "Approve all" for the agent.
     "computer_use": {
         "enabled": False,
         "command": "cua-driver",
         "args": ["mcp"],
         "env": {},
+        # Some apps only take input from your real mouse. "ask" you every time, or "never" use it.
+        "real_mouse": "ask",
     },
     "agents": {
         "claude": {
@@ -395,9 +397,10 @@ enabled = true
 max_messages = 6   # messages to other agents for one request, then they have to stop
 
 [computer_use]
-# Let Claude read your screen and use your apps with its own cursor (needs Cua Driver:
+# Let agents read your screen and use your apps, each with a cursor of its own (needs Cua Driver:
 # irm https://cua.ai/driver/install.ps1 | iex). Every click and keystroke is asked out loud first.
 enabled = false
+real_mouse = "ask"   # some apps only take your real mouse: "ask" every time, or "never" use it
 
 [web]
 port = 4392   # the page in your browser, http://127.0.0.1:4392 (open it with `heyagent web`)

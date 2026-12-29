@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from heyagent import computer
 from heyagent.agents.process import CliProcess
 from heyagent.models import LOCAL_LABELS, Model, clean_id, local_models, split_local
 from heyagent.permissions import ABOUT, APPROVE_ALL, ASK, LABELS, OWN, READ_ONLY, clean_mode
@@ -93,6 +94,7 @@ class Agent(ABC):
     permission_notes: dict[str, str] = {}  # mode -> what to know about it with this agent
     permission_missing: dict[str, str] = {}  # mode -> why this agent can't promise it
     permission_sticks = False  # a conversation keeps the one it began with, so another one needs a new one
+    takes_computer = False  # HeyAgent can hand it the server for the screen, see computer.py
     # Set by the engine: asks you out loud whether the agent may do something. (tool, summary, detail)
     ask_user: Callable[[str, str, str], bool] | None = None
 
@@ -207,6 +209,23 @@ class Agent(ABC):
             rows.append({"id": OWN, "label": LABELS[OWN], "available": True,
                          "about": f"Goes by what you set in {self.label} itself"})
         return rows
+
+    # The screen -----------------------------------------------------------------
+    @property
+    def computer_use(self) -> bool:
+        """Screen reading and app control with a cursor of its own, through Cua Driver."""
+        return self.takes_computer and computer.enabled(self.cfg.get("computer_use"))
+
+    @property
+    def color(self) -> str:
+        from heyagent.bubble.model import agent_color
+
+        return agent_color({"type": self.cfg.get("type", self.name), "color": self.cfg.get("color")})
+
+    def computer_gate(self) -> list[str]:
+        """The command of its server for the screen. It asks you itself, by the permission you picked."""
+        return computer.gate(self.cfg.get("computer_use"), agent=self.name, name=self.label, color=self.color,
+                             mode=self.permission, timeout=float(self.cfg.get("approval_timeout", 90)))
 
     # Sessions -------------------------------------------------------------------
     @property
@@ -392,7 +411,7 @@ class CliAgent(Agent):
     def _run(self, text: str, session_id: str | None, on_chunk: ChunkCallback | None,
              on_activity: ActivityCallback | None) -> dict[str, Any]:
         """One run of the CLI. `error` in the result is a message, or None when it went well."""
-        if self.asks_through and self.chosen_permission == ASK:
+        if self.runs_asking:
             return self._run_asking(text, session_id, on_chunk, on_activity)
         if self._asking is not None:
             self._asking.let_go()  # two programs must not have the same conversation open
@@ -447,6 +466,10 @@ class CliAgent(Agent):
             state["error"] = str(state["error"])
         return state
 
+    @property
+    def runs_asking(self) -> bool:
+        return self.asks_through is not None and self.chosen_permission == ASK
+
     def _run_asking(self, *turn: Any) -> dict[str, Any]:
         with self._start_lock:
             ready, self._ready = self._ready, None
@@ -494,7 +517,7 @@ class CliAgent(Agent):
     def prepare(self) -> None:
         if not self.keep_ready or not (self.keep_open or self.waits_for_prompt):
             return
-        if self.asks_through and self.chosen_permission == ASK:
+        if self.runs_asking:
             return
         with self._start_lock:
             if self._in_turn:

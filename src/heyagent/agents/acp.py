@@ -20,6 +20,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
 
+from heyagent import computer
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, ActivityCallback, AgentError, ChunkCallback, CliAgent
 from heyagent.models import Model, is_id
@@ -218,6 +219,8 @@ class AcpAgent(CliAgent):
     acp_args: tuple[str, ...] = ("--acp",)
     sign_in = ""  # what to run when it wants you to sign in
     acp_modes: dict[str, str] = {}  # permission mode -> the agent's own mode for it
+    takes_computer = True
+    computer_in_session = True  # the server for the screen goes along with the session, as the protocol has it
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -263,6 +266,8 @@ class AcpAgent(CliAgent):
             raise AgentError(f"{self.label}: '{self.command}' is not installed or not on PATH")
         args = [exe, *self.build_args(None), *self.extra_args]
         env = {"HEYAGENT_AGENT": self.name, **self.extra_env()}
+        if self.computer_use:  # a session keeps the server it began with, so another one needs a new start
+            env[computer.GATED] = json.dumps(self.computer_gate())
         cwd = self.workdir if os.path.isdir(self.workdir) else None
         if self._conn is not None:
             if self._conn.alive and self._conn.key == (args, env, cwd):
@@ -298,7 +303,7 @@ class AcpAgent(CliAgent):
     def _open_session(self, conn: Connection, session_id: str | None) -> None:
         if conn.session and (conn.session == session_id or (session_id is None and conn.fresh)):
             return
-        where = {"cwd": self.workdir if os.path.isdir(self.workdir) else os.path.expanduser("~"), "mcpServers": []}
+        where = {"cwd": self.workdir if os.path.isdir(self.workdir) else os.path.expanduser("~"), "mcpServers": self._servers()}
         if session_id is None:
             opened = conn.call("session/new", where)
             conn.session = str(opened.get("sessionId") or "")
@@ -311,6 +316,13 @@ class AcpAgent(CliAgent):
         conn.fresh = conn.sure = session_id is None
         self._read_models(conn, opened)
         self._read_modes(conn, opened)
+
+    def _servers(self) -> list[dict[str, Any]]:
+        if not (self.computer_use and self.computer_in_session):
+            return []
+        command, *args = self.computer_gate()
+        env = [{"name": k, "value": v} for k, v in computer.env(self.cfg.get("computer_use")).items()]
+        return [{"name": computer.SERVER, "command": command, "args": args, "env": env}]
 
     @staticmethod
     def _read_modes(conn: Connection, opened: dict[str, Any]) -> None:
@@ -504,7 +516,8 @@ class AcpAgent(CliAgent):
         call = params.get("toolCall") or {}
         if self._state:  # some only name the tool call that they told about before
             before = self._state["calls"].get(call.get("toolCallId")) or {}
-            call = {**before, **{k: v for k, v in call.items() if v}}
+            told = str(before.get("title") or "")  # the question can have a shorter name for the same call
+            call = {**before, **{k: v for k, v in call.items() if v}, "told": told}
         allowed = not self._cancelled.is_set() and self._may(call)
         if self._cancelled.is_set():
             return {"outcome": {"outcome": "cancelled"}}
@@ -518,6 +531,8 @@ class AcpAgent(CliAgent):
     def _may(self, call: dict[str, Any]) -> bool:
         from heyagent.approve import only_looks
 
+        if self.computer_use and _is_ours(call):
+            return True  # the server for the screen asks you itself
         inp = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
         command = _command(call) if call.get("kind") == "execute" else ""
         mode = self.permission
@@ -558,6 +573,14 @@ class AcpAgent(CliAgent):
         finally:
             probe._disconnect()
         return probe._offered
+
+
+def _is_ours(call: dict[str, Any]) -> bool:
+    """Whether it is a call to HeyAgent's server for the screen."""
+    if call.get("kind") == "execute":
+        return False
+    server = (((call.get("_meta") or {}).get("gemini-cli") or {}).get("mcp") or {}).get("server_name")
+    return server == computer.SERVER or any(computer.is_our_call(str(call.get(k) or "")) for k in ("title", "told"))
 
 
 def _command(call: dict[str, Any]) -> str:

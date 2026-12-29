@@ -339,6 +339,63 @@ def cmd_permissions(args) -> int:
     return 0
 
 
+INSTALL_DRIVER = ("irm https://cua.ai/driver/install.ps1 | iex" if sys.platform == "win32"
+                  else '/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"')
+
+
+def _computer_status(cfg) -> str:
+    from heyagent import computer
+
+    cu = cfg.get("computer_use")
+    if not computer.enabled(cu):
+        return "off. Turn it on with `heyagent computer on`"
+    if not computer.driver_path(cu):
+        return f"on, but '{computer.settings(cu)['command']}' is missing. Install Cua Driver with:  {INSTALL_DRIVER}"
+    return f"on, through {computer.driver_path(cu)}"
+
+
+def cmd_computer(args) -> int:
+    """Whether agents may see and use your apps, each with a cursor of its own."""
+    if args.what == "cursors":
+        return _show_cursors(_cfg(args))
+    if args.what:
+        config_mod.save_pref(["computer_use", "enabled"], args.what == "on")
+    print(f"Computer use is {_computer_status(_cfg(args))}.")
+    if args.what:
+        print("Restart HeyAgent for this: `heyagent stop`, then `heyagent`.")
+    return 0
+
+
+def _show_cursors(cfg, seconds: float = 8.0) -> int:
+    """All agents' cursors on the screen for a moment."""
+    import math
+    import time
+
+    from heyagent.agents import build_agents
+    from heyagent.cursor.window import Pointer
+    from heyagent.sessions import SessionStore
+
+    shown = [Pointer(a.label, a.color) for a in build_agents(cfg, SessionStore()).values() if a.takes_computer]
+    if not all([p.start() for p in shown]):
+        problem = next((p.error for p in shown if p.error), None)
+        print(f"The cursors can't be shown: {problem}" if problem else
+              "HeyAgent draws the cursors on Windows only. Here you see the ones of Cua Driver.")
+        return 1
+    try:
+        for step in range(int(seconds)):
+            for i, p in enumerate(shown):
+                turn = 0.5 * step * (1 if step % 2 else -1)
+                p.move(300 + 190 * (i % 4) + 30 * math.cos(turn), 240 + 130 * (i // 4) + 24 * math.sin(turn))
+                if (i + step) % 3 == 0:
+                    p.press()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    for p in shown:
+        p.close()
+    return 0
+
+
 def cmd_devices(args) -> int:
     from heyagent.speech.audio import list_devices
 
@@ -393,6 +450,7 @@ def cmd_doctor(args) -> int:
     for name, agent in build_agents(cfg, SessionStore()).items():
         ok, detail = agent.check()
         print(f"  [{'x' if ok else ' '}] {name} ({agent.type_name}): {detail}")
+    print(f"Computer use: {_computer_status(cfg)}")
     try:
         from heyagent.speech.audio import _sd
 
@@ -455,6 +513,8 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("agent", nargs="?")
     pm.add_argument("mode", nargs="?", help="ask, read-only, approve-all or default")
 
+    cu = sub.add_parser("computer", help="let agents see and use your apps, each with a cursor of its own")
+    cu.add_argument("what", nargs="?", choices=["on", "off", "cursors"], help="cursors shows what they look like")
     sub.add_parser("devices", help="list audio devices")
 
     se = sub.add_parser("sessions", help="list, reset or set agent sessions")
@@ -473,7 +533,7 @@ COMMANDS = {
     "tui": cmd_tui, "bubble": cmd_bubble, "web": cmd_web, "ask": cmd_ask, "say": cmd_say, "voices": cmd_voices,
     "models": cmd_models,
     "permissions": cmd_permissions,
-    "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
+    "computer": cmd_computer, "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
 }
 
 

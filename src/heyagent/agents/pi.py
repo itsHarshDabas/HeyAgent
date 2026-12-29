@@ -14,9 +14,8 @@ from typing import Any
 from heyagent import paths
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
-from heyagent.approve import READ_ONLY_REASON
 from heyagent.models import Model, server_token, server_url
-from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY, READ_ONLY_REASON
 
 EXTENSION = r"""// Written by HeyAgent. It is used only when HeyAgent starts Pi.
 import { spawn } from "node:child_process";

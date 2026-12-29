@@ -10,7 +10,7 @@ from typing import Any
 
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import MESSAGE_END, CliAgent
-from heyagent.agents.codex_asking import CodexAsking
+from heyagent.agents.codex_asking import CodexAsking, computer_settings
 from heyagent.models import Model, server_url
 from heyagent.permissions import APPROVE_ALL, OWN, READ_ONLY
 from heyagent.prompts import first_turn_wrapper
@@ -31,6 +31,7 @@ class CodexAgent(CliAgent):
     permission_flags = ("--sandbox", "-s", "--ask-for-approval", "-a", "--approvals-reviewer")
     permission_switches = ("--full-auto", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "--yolo")
     asks_through = CodexAsking
+    takes_computer = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check"]
@@ -46,6 +47,7 @@ class CodexAgent(CliAgent):
             args += ["-c", f"model_provider={server}"]
         if self.model:
             args += ["--model", name or self.model]
+        args += computer_settings(self)
         if session_id:
             args += ["resume", session_id]
         args.append("-")  # read the prompt from stdin

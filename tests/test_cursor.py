@@ -1,0 +1,342 @@
+"""Agents' own cursors: how they look and move, and the gate that keeps your real mouse yours."""
+
+import io
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from heyagent import computer
+from heyagent.agents import build_agents
+from heyagent.agents.acp import AcpAgent
+from heyagent.bubble.model import TYPE_COLORS
+from heyagent.config import DEFAULTS, deep_merge
+from heyagent.cursor import art, gate
+from heyagent.cursor.motion import FADE_S, GLIDE_S, STAYS_S, Motion
+from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
+from heyagent.sessions import SessionStore
+
+DRIVER = str(Path(__file__).with_name("fake_driver.py"))
+
+
+# ------------------------------------------------------------------ how it looks
+def test_every_agent_type_has_a_color_of_its_own():
+    colors = [c for kind, c in TYPE_COLORS.items() if kind != "anthropic"]  # that one is Claude too
+    assert len(set(colors)) == len(colors)
+
+
+@pytest.mark.parametrize("eyes", [art.OPEN, art.BLINK, art.HAPPY])
+def test_the_picture_is_in_the_agents_color_and_see_through_around_it(eyes):
+    for size in (46, 92):
+        p = art.draw("#10b981", size, eyes)
+        assert p.min() >= 0 and p.max() <= 1.0001
+        assert (p[..., :3] <= p[..., 3:] + 1e-9).all()  # Windows wants the color multiplied by the alpha
+        assert p[0, 0, 3] < 0.01 and p[-1, -1, 3] < 0.01
+        unit = size / art.SIZE
+        r, g, b, a = p[round((art.MARGIN + 60) * unit), round((art.MARGIN + 32) * unit)]
+        assert a > 0.99
+        tip = p[round((art.MARGIN + art.TIP[1] + 6) * unit), round((art.MARGIN + art.TIP[0] + 6) * unit)]
+        assert tip[3] > 0.5
+        solid = p[p[..., 3] > 0.99]
+        assert (solid[:, 1] > solid[:, 0] + 0.2).mean() > 0.3  # mostly green
+
+
+def test_a_picture_can_hang_over_the_edge():
+    canvas = np.zeros((10, 10, 4))
+    art.paste(canvas, np.ones((6, 6, 4)), -3, 7)
+    assert canvas[..., 3].sum() == 9
+    art.paste(canvas, np.ones((6, 6, 4)), 40, 40)
+
+
+def test_it_glides_presses_and_goes_away():
+    m = Motion()
+    assert m.look(0) is None
+    m.move(500, 300, 0)
+    m.press(0)
+    assert m.look(0.01).x > 500 and m.look(0.01).ring is None
+    there = m.look(GLIDE_S + 0.1)
+    assert (there.x, there.y) == (500, 300) and there.ring is not None and there.eyes == art.HAPPY
+    m.move(100, 100, 2)
+    assert 100 < m.look(2 + GLIDE_S / 3).x < 500
+    assert m.moving(2.1) and not m.moving(10)
+    assert m.look(2 + STAYS_S).alpha == 1
+    assert m.look(2 + STAYS_S + FADE_S + 2) is None
+    m.move(700, 700, 90)  # and it comes back
+    assert m.look(90 + 1).x == 700
+
+
+# ------------------------------------------------------------------ the gate
+class FakePointer:
+    def __init__(self):
+        self.did = []
+
+    def move(self, x, y):
+        self.did.append((x, y))
+
+    def press(self):
+        self.did.append("press")
+
+    def stay(self):
+        self.did.append("stay")
+
+
+class Agent:
+    """The side of the agent: sends calls and reads the answers."""
+
+    def __init__(self, tmp_path, answer="allow", **how):
+        self.log = tmp_path / "driver.log"
+        self.asked = []
+        self.driver = subprocess.Popen([sys.executable, DRIVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       env={**os.environ, "FAKE_DRIVER_LOG": str(self.log)})
+        self.answers: queue.Queue = queue.Queue()
+        self.pointer = FakePointer()
+        self.answer = answer
+        read, write = os.pipe()
+        self.to = os.fdopen(write, "wb", buffering=0)
+        self.source = os.fdopen(read, "rb")
+        self.gate = gate.Gate(self.driver, self, self.pointer, agent="codex", ask=self.ask, **how)
+        threading.Thread(target=self.gate.run, args=(self.source,), daemon=True).start()
+        self.ids = 0
+
+    def ask(self, data, agent, timeout, summary, tool_key, once):
+        self.asked.append((summary, once))
+        if self.answer is None:
+            return None
+        from heyagent.approve import _output
+
+        return _output(self.answer, "The user said no.")
+
+    def write(self, data):  # the gate's standard output
+        self.answers.put(json.loads(data))
+
+    def flush(self):
+        pass
+
+    def rpc(self, method, params):
+        self.ids += 1
+        self.to.write(json.dumps({"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params}).encode() + b"\n")
+        msg = self.answers.get(timeout=10)
+        assert msg["id"] == self.ids
+        return msg["result"]
+
+    def tool(self, name, **args):
+        r = self.rpc("tools/call", {"name": name, "arguments": args})
+        return ("no: " if r.get("isError") else "") + r["content"][0]["text"]
+
+    def driven(self):
+        rows = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [r for r in rows if r[0] not in ("set_agent_cursor", "get_agent_cursor_state")]
+
+
+@pytest.fixture
+def agent(tmp_path, monkeypatch):
+    made = []
+    monkeypatch.setattr(gate.os, "_exit", lambda code: None)
+
+    def make(**how):
+        made.append(Agent(tmp_path, **how))
+        made[-1].rpc("initialize", {})
+        made[-1].tools = made[-1].rpc("tools/list", {})["tools"]
+        return made[-1]
+
+    yield make
+    for a in made:
+        a.gate.over = True  # or it ends the whole test run, now or a moment later
+        a.driver.kill()
+        a.driver.wait()
+
+
+def test_a_click_is_asked_and_the_cursor_goes_along(agent):
+    a = agent()
+    assert a.tool("click", pid=1, window_id=2, x=5, y=6, session="mine") == "click done"
+    assert a.asked == [("click", False)]
+    end = time.monotonic() + 5
+    while len(a.pointer.did) < 2 and time.monotonic() < end:  # it comes a moment after the answer
+        time.sleep(0.01)
+    assert a.pointer.did[:2] == [(105, 206), "press"]
+    # whose cursor it is, is not up to the agent
+    assert a.driven() == [["click", {"pid": 1, "window_id": 2, "x": 5, "y": 6, "session": "codex"}]]
+    hidden = [json.loads(line) for line in a.log.read_text().splitlines()][0]
+    assert hidden == ["set_agent_cursor", {"session": "codex", "enabled": False}]
+
+
+def test_the_agent_sees_only_what_is_for_it(agent):
+    a = agent()
+    assert {t["name"] for t in a.tools} == {"click", "hover", "get_window_state", "list_windows"}
+    assert all("session" not in t["inputSchema"]["properties"] for t in a.tools)
+    assert a.tool("set_agent_cursor", session="codex", enabled=True).startswith("no: ")
+    assert "real mouse is theirs" in a.rpc("initialize", {})["instructions"]
+
+
+@pytest.mark.parametrize("how", [
+    {"scope": "desktop", "x": 500, "y": 400},
+    {"target": {"kind": "desktop", "display_id": "primary"}, "x": 500, "y": 400},
+])
+@pytest.mark.parametrize("mode", [ASK, APPROVE_ALL])
+def test_a_click_on_the_whole_screen_never_happens(agent, how, mode):
+    a = agent(mode=mode)
+    for tool in ("click", "hover"):
+        said = a.tool(tool, **how)
+        assert said.startswith("no: ") and "Program Manager" in said
+    assert a.asked == [] and a.driven() == []
+
+
+def test_the_real_mouse_is_asked_about_even_with_approve_all(agent):
+    a = agent(mode=APPROVE_ALL)
+    assert a.tool("click", pid=1, x=1, y=1) == "click done"
+    assert a.asked == []
+    assert a.tool("click", pid=1, x=1, y=1, delivery_mode="foreground") == "click done"
+    assert a.asked == [("take over your mouse and keyboard for a moment to click", True)]
+
+
+def test_never_means_never(agent):
+    a = agent(real_mouse="never")
+    assert a.tool("click", pid=1, x=1, y=1, delivery_mode="foreground").startswith("no: ")
+    assert a.asked == [] and a.driven() == []
+
+
+def test_read_only_looks_and_does_not_touch(agent):
+    a = agent(mode=READ_ONLY)
+    assert a.tool("get_window_state", pid=1) == "get_window_state done"
+    assert "read-only" in a.tool("click", pid=1, x=1, y=1)
+    assert [t for t, _ in a.driven()] == ["get_window_state"]
+
+
+@pytest.mark.parametrize("answer,said", [("deny", "The user said no."), (None, "isn't running")])
+def test_no_answer_is_no(agent, answer, said):
+    a = agent(answer=answer)
+    assert said in a.tool("click", pid=1, x=1, y=1)
+    assert a.driven() == []
+
+
+def test_a_call_the_agent_gave_up_on_is_not_done_later(agent):
+    a = agent()
+    asked, answered = threading.Event(), threading.Event()
+    before = a.gate._ask
+
+    def slow(*args, **kwargs):
+        asked.set()
+        answered.wait(5)
+        return before(*args, **kwargs)
+
+    a.gate._ask = slow
+    a.to.write(b'{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"click","arguments":{"pid":1}}}\n')
+    asked.wait(5)
+    a.to.write(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}\n')
+    a.rpc("ping", {})  # so that it has read that
+    answered.set()
+    assert a.tool("list_windows") == "list_windows done"
+    assert [t for t, _ in a.driven()] == ["list_windows"]
+
+
+@pytest.mark.parametrize("over,ended", [(True, []), (False, [1])])
+def test_a_driver_that_is_gone_is_an_error_only_while_the_agent_is_there(agent, monkeypatch, over, ended):
+    a = agent()
+    codes = []
+    a.gate.over = True  # keeps the gate that runs out of this
+    a.driver.kill()
+    a.driver.wait()
+    monkeypatch.setattr(gate.os, "_exit", codes.append)
+    late = gate.Gate(a.driver, a, a.pointer, agent="codex", mode=APPROVE_ALL)
+    late.over = over
+    late._calls.put({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "click", "arguments": {}}})
+    late._calls.put(None)
+    late._work()
+    assert codes == ended
+
+
+def test_the_whole_program_runs(tmp_path):
+    command = [sys.executable, "-m", "heyagent.cursor.gate", "--agent=claude", "--name=Claude Code", "--color=#e07a5f",
+               "--mode=read-only", f"--home={tmp_path}", "--", sys.executable, DRIVER]
+    env = {**os.environ, "PYTHONPATH": str(Path(gate.__file__).parents[2])}
+    calls = [{"id": 1, "method": "tools/list"},
+             {"id": 2, "method": "tools/call", "params": {"name": "click", "arguments": {}}}]
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    for c in calls:
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", **c}).encode() + b"\n")
+    p.stdin.flush()
+    answers = [json.loads(p.stdout.readline()) for _ in calls]
+    assert {a["id"] for a in answers} == {1, 2}
+    p.stdin.close()  # the agent goes away, and so does it
+    assert p.wait(10) == 0
+
+
+# ------------------------------------------------------------------ every agent gets it
+def _agents(tmp_path, **computer_use):
+    cfg = deep_merge(DEFAULTS, {"computer_use": {"enabled": True, **computer_use}})
+    for a in cfg["agents"].values():
+        a["only_if_installed"] = False
+    return build_agents(cfg, SessionStore(tmp_path / "s.json"))
+
+
+def test_who_gets_computer_use(tmp_path):
+    without = {n for n, a in _agents(tmp_path).items() if not a.computer_use}
+    assert without == {"pi", "openclaw"}  # neither takes a server from HeyAgent
+    assert not any(a.computer_use for a in _agents(tmp_path, enabled=False).values())
+
+
+def test_each_adapter_hands_it_over_in_its_own_way(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEYAGENT_HOME", str(tmp_path / "home"))
+    agents = _agents(tmp_path)
+    args = agents["codex"].build_args(None)
+    assert any(a.startswith("mcp_servers.cua.command='") for a in args)
+    assert any("'--agent=codex'" in a and "'--color=#10b981'" in a for a in args)
+    assert args[-1] == "-"
+    assert agents["gemini"].runs_asking  # over ACP, because its usual way takes no server
+    agents["gemini"].pick_permission(READ_ONLY)
+    assert not agents["gemini"].computer_use and not agents["gemini"].runs_asking
+    config = json.loads(agents["opencode"].extra_env()["OPENCODE_CONFIG_CONTENT"])
+    assert "--agent=opencode" in config["mcp"]["cua"]["command"] and "permission" not in config
+    agents["opencode"].pick_permission(ASK)
+    config = json.loads(agents["opencode"].extra_env()["OPENCODE_CONFIG_CONTENT"])
+    assert list(config["permission"].items())[-1] == ("cua_*", "allow")  # the last rule that fits wins
+    for name, a in agents.items():
+        if isinstance(a, AcpAgent):
+            (server,) = a._servers()
+            assert server["name"] == "cua" and f"--agent={name}" in server["args"]
+
+
+def test_the_color_stays_when_an_agent_runs_another_way_to_ask(tmp_path):
+    a = _agents(tmp_path)["gemini"]
+    asking = a.asks_through(a.name, a.cfg, a.sessions)
+    assert asking.color == a.color == TYPE_COLORS["gemini"]
+
+
+def test_an_acp_agents_own_question_about_our_tools_is_not_asked_twice(tmp_path):
+    a = _agents(tmp_path)["cline"]
+    asked = []
+    a.ask_user = lambda *q: asked.append(q)
+    for title in ("mcp__cua__click", "cua_type_text", "click (cua MCP Server)", "cua: get_window_state", "cua-hover"):
+        assert a._may({"title": title, "kind": "other"}), title
+    gemini = {"title": "click(pid: 1)", "kind": "other", "_meta": {"gemini-cli": {"mcp": {"server_name": "cua"}}}}
+    assert a._may(gemini) and a._may({"title": "click", "told": "cua-click", "kind": "other"})
+    assert not asked
+    for call in ({"title": "Edit cua/click", "kind": "edit"}, {"title": "cua_click", "kind": "execute"},
+                 {"title": "cua_click; rm -rf /", "kind": "other"}):
+        assert not a._may(call), call
+    assert len(asked) == 3
+
+
+def test_a_script_that_moves_the_mouse_is_asked_for_what_it_is(monkeypatch):
+    from heyagent import approve
+
+    seen = {}
+    monkeypatch.setattr(approve, "ask_daemon", lambda data, agent, timeout, **how: seen.update(how) or None)
+    command = "[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(5,5)"
+    approve.main(io.StringIO(json.dumps({"tool_name": "PowerShell", "tool_input": {"command": command}})), io.StringIO())
+    assert seen["once"] and "take over your mouse" in seen["summary"]
+    assert not computer.moves_the_mouse("npm test")
+
+
+def test_the_gate_can_ask_from_a_process_of_its_own():
+    # Importing it in this order once went round in a circle.
+    code = "from heyagent.cursor import gate; gate._ask_daemon({'tool_name': 'x'}, 'codex', 1)"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30,
+                   env={**os.environ, "HEYAGENT_HOME": "/nonexistent", "PYTHONPATH": str(Path(gate.__file__).parents[2])})

@@ -10,9 +10,8 @@ from heyagent import paths
 from heyagent.agents.acp import AcpAgent
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
-from heyagent.approve import READ_ONLY_REASON
 from heyagent.models import Model
-from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY
+from heyagent.permissions import APPROVE_ALL, ASK, OWN, READ_ONLY, READ_ONLY_REASON
 from heyagent.prompts import first_turn_wrapper
 
 
@@ -53,6 +52,7 @@ class GeminiAgent(CliAgent):
     permission_switches = GeminiAsking.permission_switches
     permission_notes = {READ_ONLY: "Reads and searches files. It can't run any command then, not even git status"}
     asks_through = GeminiAsking
+    takes_computer = True
 
     def build_args(self, session_id: str | None) -> list[str]:
         # Piped stdin puts Gemini CLI in headless mode; the prompt arrives on stdin.
@@ -66,6 +66,15 @@ class GeminiAgent(CliAgent):
         if session_id:
             args += ["--resume", session_id]
         return args
+
+    @property
+    def computer_use(self) -> bool:
+        # Its read-only mode is a list of the tools it may use, and only in its usual way of running.
+        return super().computer_use and self.permission != READ_ONLY
+
+    @property
+    def runs_asking(self) -> bool:
+        return super().runs_asking or self.computer_use  # it takes a server only there
 
     @staticmethod
     def read_only_file() -> Path:

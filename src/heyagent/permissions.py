@@ -11,6 +11,9 @@ ABOUT = {
     READ_ONLY: "Looks at your files and changes nothing",
     APPROVE_ALL: "Does everything without asking",
 }
+# What an agent hears when it tries.
+READ_ONLY_REASON = ("The user has put you in read-only mode: you can look at things, not change them. Don't try another "
+                    "way. Tell them what you would do, and that they can change the permission in HeyAgent.")
 _OTHER_NAMES = {
     "readonly": READ_ONLY, "read": READ_ONLY, "approve": APPROVE_ALL, "all": APPROVE_ALL, "approveall": APPROVE_ALL,
     "ask-for-approval": ASK, "default": OWN, "own": OWN,
