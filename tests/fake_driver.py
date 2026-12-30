@@ -14,6 +14,16 @@ TOOLS = {"click": WINDOW, "hover": WINDOW, "get_window_state": WINDOW, "list_win
 WHO_ASKS = ("protocolVersion", "clientInfo", "clientCapabilities")  # in every request since MCP 2026-07-28
 
 
+# As the real one writes it.
+PAGE = """window_id=2 pid=1 elements=4 snapshot_id=s0000000a ui_tree_revision=1
+- [0] frame "PR - Chrome" [actions=[]] @(500,350) 1000x700
+  - [35] heading "Create pull request" [actions=[doDefault]] @(500,226) 984x37
+  - [36] entry "Title" [actions=[activate]] @(100,277) 185x22
+  - [37] push button "Create pull request" [actions=[press]] @(257,277) 129x22
+    - [38] text "Create pull request" @(257,277) 100x16
+  - [39] push button "Preview" [actions=[press]] @(357,277) 65x22"""
+
+
 def main() -> None:
     if "--help" in sys.argv:
         print("--legacy-mcp  List the full registry")
@@ -46,6 +56,9 @@ def main() -> None:
                 at = {"x": 100 + args.get("x", 0), "y": 200 + args.get("y", 0)}
             said = {"position": at} if tool == "get_agent_cursor_state" else {}
             result = {"content": [{"type": "text", "text": f"{tool} done"}], "structuredContent": said}
+            if tool == "get_window_state":
+                result = {"content": [{"type": "text", "text": PAGE}], "structuredContent": {
+                    "app_name": "Chrome", "pid": 1, "window_id": 2, "screenshot_width": 1000, "screenshot_height": 700}}
         elif "id" in msg:
             result = {}
         else:

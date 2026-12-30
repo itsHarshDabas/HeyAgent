@@ -562,6 +562,9 @@ class Engine:
         summary = str(req.get("summary") or f"use {req.get('tool')}")
         # No yes-word in the question itself: with speakers instead of headphones the mic can hear it.
         question = f"{label} wants to {as_request(summary)}. Yes or no?"
+        if req.get("big"):
+            who = "" if agent == self.active else f"{label} here. "
+            question = f"{who}I'm going to {summary}. Yes or no?"
         self._approval_said = question
         self.bus.emit("approval", id=req.get("id"), agent=agent, label=label, tool=req.get("tool"),
                       summary=summary, detail=req.get("detail", ""), once=bool(req.get("once")),

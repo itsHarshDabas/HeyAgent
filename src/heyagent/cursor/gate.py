@@ -2,8 +2,9 @@
 
 The agent talks to this as its MCP server for the screen, and this talks to `cua-driver mcp`. So the same
 rules hold for every agent, whatever its own permission settings are:
-  * looking is free, acting asks you out loud (or not at all, with "Approve all")
-  * whatever would move your real mouse is refused when there is another way, and else asked every time
+  * looking is free, acting asks you out loud (with "Approve all" only before something big)
+  * whatever would move your real mouse is refused when there is another way, and else asked every time. With
+    "Approve all" it isn't asked either, and `real_mouse = "never"` refuses it in every mode
   * the agent's own cursor, in its color, goes to where it works. Its subagents get smaller ones with their names
 """
 
@@ -20,8 +21,9 @@ import threading
 import time
 from typing import IO, Any, Callable
 
-from heyagent import computer
+from heyagent import big, computer
 from heyagent.cursor import helpers
+from heyagent.cursor.seen import Seen
 from heyagent.cursor.window import SMALL, Pointer
 from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 from heyagent.proc import NO_WINDOW, kill_tree
@@ -79,6 +81,8 @@ class Gate:
         self.over = False  # the agent went away
         self._takes_session: set[str] = set()  # tools with a `session`, which says whose cursor it is
         self._who_asks: dict[str, Any] = {}  # what the agent's requests say about it, for our own ones
+        self._seen = Seen()  # what the buttons are called
+        self._part = False  # the call at the driver reads only some of a window
         self._methods: dict[Any, str] = {}  # what the agent asked for, by id
         self._ours: dict[str, queue.SimpleQueue[dict[str, Any]]] = {}
         self._busy: dict[Any, threading.Event] = {}  # calls at the driver, until they are answered
@@ -138,9 +142,12 @@ class Gate:
             if "method" not in msg:
                 method, result = self._methods.pop(rid, None), msg.get("result")
                 if method in ("initialize", "server/discover") and isinstance(result, dict):
-                    result["instructions"] = computer.PROMPT  # its own are about its command line
+                    # Its own are about its command line.
+                    result["instructions"] = computer.PROMPT + (big.PROMPT if self.mode == APPROVE_ALL else "")
                 elif method == "tools/list" and isinstance(result, dict):
                     self._offer(result)
+                elif rid in self._busy and isinstance(result, dict):
+                    self._seen.read(result, self._part)
             self._to_agent(msg)
             if "method" not in msg and rid in self._busy:
                 self._busy.pop(rid).set()
@@ -153,6 +160,8 @@ class Gate:
             known = (tool.get("inputSchema") or {}).get("properties") or {}
             if known.pop("session", None) is not None:
                 self._takes_session.add(tool["name"])
+            if self.mode == APPROVE_ALL and known and not computer.only_looks(tool["name"], {}):
+                known[big.ASK_FIRST] = big.ASK_FIRST_SCHEMA
         result["tools"] = tools
 
     def _question(self, tool: str, **args: Any) -> dict[str, Any]:
@@ -192,7 +201,8 @@ class Gate:
             self._refuse(rid, "Refused: HeyAgent takes care of that.")
             return
         added = inp.pop(computer.HELPER, None) if isinstance(inp, dict) else None
-        why = self._objection(tool, inp)
+        said = inp.pop(big.ASK_FIRST, None) if isinstance(inp, dict) else None
+        why = self._objection(tool, inp, str(said or "").strip())
         if rid in self._cancelled:  # the agent stopped waiting while you were asked
             self._cancelled.discard(rid)
             return
@@ -208,13 +218,14 @@ class Gate:
         acts = not computer.only_looks(tool, inp)
         if self.own_cursor and tool in self._takes_session:
             self._question("set_agent_cursor", session=hand.session, enabled=False)  # or there would be two
+        self._part = tool == "run_steps" or bool(isinstance(inp, dict) and (inp.get("since") or inp.get("query")))
         done = self._busy[rid] = threading.Event()
         self._to_driver(msg)
         if self.own_cursor:
             self._follow(hand, done, press=tool in _PRESSES, moves=acts or tool == "hover")
         done.wait()
 
-    def _objection(self, tool: str, inp: dict[str, Any]) -> str | None:
+    def _objection(self, tool: str, inp: dict[str, Any], said: str = "") -> str | None:
         """Why this can't go ahead, or None when it can. Asks you when it has to."""
         name = computer.TOOL_PREFIX + tool
         kind = computer.classify(name, inp)
@@ -227,11 +238,14 @@ class Gate:
         takeover = kind == computer.TAKEOVER
         if takeover and self.real_mouse == "never":
             return NEVER_MOUSE
-        if self.mode == APPROVE_ALL and not takeover:
-            return None
-        answer = self._ask({"tool_name": name, "tool_input": inp}, self.agent, self.timeout,
-                           summary=computer.describe(name, inp), tool_key=f"{name}:takeover" if takeover else name,
-                           once=takeover)
+        about: dict[str, Any] = {"summary": computer.describe(name, inp), "once": takeover,
+                                 "tool_key": f"{name}:takeover" if takeover else name}
+        if self.mode == APPROVE_ALL:
+            found = self._seen.big(tool, inp) or (("said", said) if said else None)
+            if found is None:
+                return None
+            about = {"summary": found[1], "once": False, "tool_key": f"big:{found[0]}", "big": True}
+        answer = self._ask({"tool_name": name, "tool_input": inp}, self.agent, self.timeout, **about)
         if answer is None:
             return NOBODY
         said = answer["hookSpecificOutput"]
