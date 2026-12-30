@@ -78,9 +78,13 @@ class ClaudeCodeAgent(CliAgent):
         if self.chosen_permission:
             # Said every time: your settings can have another one, and a conversation can remember one.
             args += ["--permission-mode", "bypassPermissions" if self.permission == APPROVE_ALL else "default"]
+        denied = ["Edit", "Write", "MultiEdit", "NotebookEdit"] if self.permission == READ_ONLY else []
+        if self.computer_use:
+            denied += self._direct_drivers()
+        if denied:
+            args += ["--disallowedTools", ",".join(denied)]
         if self.permission == READ_ONLY:
-            args += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit",
-                     "--settings", str(self.approval_settings_file(everything=True))]
+            args += ["--settings", str(self.approval_settings_file(everything=True))]
         elif self.asks:
             args += ["--settings", str(self.approval_settings_file())]
         if self.computer_use:
@@ -91,6 +95,30 @@ class ClaudeCodeAgent(CliAgent):
                 paths.data_dir() / f"{self.name}-computer-use.json")),
                 "--allowedTools", f"mcp__{computer.SERVER}"]
         return args
+
+    def _direct_drivers(self) -> list[str]:
+        """Cua Driver as you connected it to Claude Code yourself. For this run Claude doesn't see it: it took
+        those tools for ours, and then it had the driver's own cursor and asked about every look."""
+        found = {"cua-driver"}  # what its own instructions call it, wherever it comes from
+        folder = Path(self.workdir).expanduser()
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~").expanduser()
+        yours = self._json(home / ".claude.json")
+        found |= computer.direct_servers(yours.get("mcpServers"))
+        projects = yours.get("projects") if isinstance(yours.get("projects"), dict) else {}
+        for f in (folder, *folder.parents):
+            found |= computer.direct_servers(self._json(f / ".mcp.json").get("mcpServers"))
+            about = projects.get(str(f)) or projects.get(f.as_posix())
+            if isinstance(about, dict):
+                found |= computer.direct_servers(about.get("mcpServers"))
+        return [f"mcp__{re.sub(r'[^a-zA-Z0-9_-]', '_', name)}" for name in sorted(found)]
+
+    @staticmethod
+    def _json(file: Path) -> dict[str, Any]:
+        try:
+            found = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def build_input(self, text: str, session_id: str | None) -> str:
         return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"

@@ -419,6 +419,30 @@ def test_each_adapter_hands_it_over_in_its_own_way(tmp_path, monkeypatch):
             assert server["name"] == "cua" and f"--agent={name}" in server["args"]
 
 
+def test_claude_sees_no_other_way_to_the_driver(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    work = tmp_path / "work" / "app"
+    work.mkdir(parents=True)
+
+    def denied(**computer_use):
+        claude = _agents(tmp_path, **computer_use)["claude"]
+        claude.workdir = str(work)
+        args = claude.build_args(None)
+        return args[args.index("--disallowedTools") + 1].split(",") if "--disallowedTools" in args else []
+
+    assert denied() == ["mcp__cua-driver"]  # also when it comes from somewhere we don't look
+    (tmp_path / ".claude.json").write_text(json.dumps({
+        "mcpServers": {"my screen": {"command": "C:\\\\Tools\\\\cua-driver.EXE", "args": ["mcp"]},
+                       "github": {"type": "http", "url": "https://example.com"},
+                       "files": {"command": "npx", "args": ["fs", "/notes/cua-driver-notes"]}, "odd": None},
+        "projects": {str(work): {"mcpServers": {"here": {"command": "cmd", "args": ["/c", "cua-driver mcp"]}}}}}))
+    (tmp_path / "work" / ".mcp.json").write_text('{"mcpServers": {"team": {"command": "uvx", "args": ["cua-driver@0.87.0"]}}}')
+    assert denied() == ["mcp__cua-driver", "mcp__here", "mcp__my_screen", "mcp__team"]
+    assert denied(enabled=False) == []
+    (tmp_path / ".claude.json").write_text("not json")
+    assert denied() == ["mcp__cua-driver", "mcp__team"]
+
+
 def test_the_color_stays_when_an_agent_runs_another_way_to_ask(tmp_path):
     a = _agents(tmp_path)["gemini"]
     asking = a.asks_through(a.name, a.cfg, a.sessions)

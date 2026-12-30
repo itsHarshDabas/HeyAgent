@@ -43,8 +43,8 @@ DEFAULTS: dict[str, Any] = {
 }
 
 PROMPT = (
-    "You can see and use the apps on the user's computer through the cua tools, with a mouse cursor of your own. The "
-    "user's real mouse is theirs: never move it, also not with a script or another program. Find a window with "
+    "You can see and use the apps on the user's computer through the tools of the cua server, with a mouse cursor of your own. The "
+    "user's real mouse is theirs: never move it, also not with a script, another program or another server's tools. Find a window with "
     "list_windows, read it with get_window_state, and act on its elements by element_token, or by pid, window_id and "
     "that window's own x and y. The Windows desktop is a window too, \"Program Manager\" of explorer.exe. Actions "
     'go to a window in the background; only retry one with delivery_mode "foreground" when the tool says '
@@ -96,6 +96,21 @@ def is_our_call(title: str) -> bool:
     """Whether an agent asks about a tool of ours. The whole title has to be the name of one: a file or a
     command can have such a name in it."""
     return bool(_OUR_CALL.fullmatch(title.strip()))
+
+
+_DRIVER = re.compile(r"(?:^|[\\/\s\"'])cua[-_]driver(?:\.\w+|@[\w.]+)?(?=$|[\s\"'])", re.IGNORECASE)
+
+
+def direct_servers(servers: Any) -> set[str]:
+    """The names of Cua Driver servers that an agent has of its own. Their tools look just like ours, but
+    they go around the gate: another cursor, and none of the rules for your mouse."""
+    found = set()
+    for name, about in servers.items() if isinstance(servers, dict) else ():
+        about = about if isinstance(about, dict) else {}
+        args = about.get("args") if isinstance(about.get("args"), list) else []
+        if name != SERVER and any(_DRIVER.search(str(x)) for x in (name, about.get("command"), *args)):
+            found.add(str(name))
+    return found
 
 
 def driver_path(cfg: dict[str, Any] | None) -> str | None:

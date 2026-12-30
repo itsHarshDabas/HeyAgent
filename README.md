@@ -529,6 +529,10 @@ draws). `color = "#ff8800"` under `[agents.claude]` gives an agent another color
 **Which agents:** all except Pi and OpenClaw, which take no tools from HeyAgent, and Claude through the API. Gemini
 doesn't have it in "Read-only". While it is on, Gemini asks you out loud about its other work too.
 
+**If you connected Cua Driver to Claude Code yourself**, HeyAgent hides that connection from Claude while computer
+use is on. It is the same driver with its own cursor and without the rules above. Your Claude Code settings stay as
+they are.
+
 Keyboard focus is shared, so an agent can't type into one app while you type into another.
 
 ## Running at startup (Windows)
