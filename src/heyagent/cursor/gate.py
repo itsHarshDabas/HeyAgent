@@ -38,6 +38,10 @@ HIDDEN = {
 }
 _PRESSES = {"click", "drag", "invoke_menu", "browser_click", "run_steps"}
 
+# From MCP 2026-07-28 on nobody says hello first: every request says who asks, and one that doesn't is an error.
+_META = "io.modelcontextprotocol/"
+_WHO_ASKS = tuple(_META + key for key in ("protocolVersion", "clientInfo", "clientCapabilities"))
+
 USE_A_WINDOW = (
     "Refused: that would move the user's real mouse. You have a cursor of your own. Find the window with "
     "list_windows, look at it with get_window_state, and act on it with an element_token, or with pid, window_id "
@@ -74,6 +78,7 @@ class Gate:
         self._helpers_seen = itertools.count(1)
         self.over = False  # the agent went away
         self._takes_session: set[str] = set()  # tools with a `session`, which says whose cursor it is
+        self._who_asks: dict[str, Any] = {}  # what the agent's requests say about it, for our own ones
         self._methods: dict[Any, str] = {}  # what the agent asked for, by id
         self._ours: dict[str, queue.SimpleQueue[dict[str, Any]]] = {}
         self._busy: dict[Any, threading.Event] = {}  # calls at the driver, until they are answered
@@ -105,6 +110,9 @@ class Gate:
 
     def _from_agent(self, msg: dict[str, Any]) -> None:
         method = msg.get("method")
+        meta = (msg.get("params") or {}).get("_meta")
+        if "id" in msg and isinstance(meta, dict) and _WHO_ASKS[0] in meta:
+            self._who_asks = {key: meta[key] for key in _WHO_ASKS if key in meta}
         if method == "tools/call" and "id" in msg:
             self._calls.put(msg)  # one after another: there is only one screen
             return
@@ -129,7 +137,7 @@ class Gate:
                 continue
             if "method" not in msg:
                 method, result = self._methods.pop(rid, None), msg.get("result")
-                if method == "initialize" and isinstance(result, dict):
+                if method in ("initialize", "server/discover") and isinstance(result, dict):
                     result["instructions"] = computer.PROMPT  # its own are about its command line
                 elif method == "tools/list" and isinstance(result, dict):
                     self._offer(result)
@@ -151,8 +159,8 @@ class Gate:
         """A call of our own. Returns what it says, or {} when it can't."""
         rid = f"heyagent-{next(self._numbers)}"
         answer = self._ours[rid] = queue.SimpleQueue()
-        self._to_driver({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
-                         "params": {"name": tool, "arguments": args}})
+        params = {"name": tool, "arguments": args, **({"_meta": self._who_asks} if self._who_asks else {})}
+        self._to_driver({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": params})
         try:
             result = answer.get(timeout=ANSWER_S).get("result") or {}
         except queue.Empty:
@@ -172,8 +180,10 @@ class Gate:
                 self._refuse(msg["id"], f"HeyAgent could not do that: {e}")
 
     def _refuse(self, rid: Any, why: str) -> None:
-        self._to_agent({"jsonrpc": "2.0", "id": rid,
-                        "result": {"content": [{"type": "text", "text": why}], "isError": True}})
+        result = {"content": [{"type": "text", "text": why}], "isError": True}
+        if self._who_asks:
+            result["resultType"] = "complete"  # the newer protocol wants to know
+        self._to_agent({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def _call(self, msg: dict[str, Any]) -> None:
         rid, params = msg["id"], msg.get("params") or {}

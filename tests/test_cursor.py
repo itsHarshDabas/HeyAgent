@@ -168,6 +168,33 @@ def test_a_click_is_asked_and_the_cursor_goes_along(agent):
     assert hidden == ["set_agent_cursor", {"session": "codex", "enabled": False}]
 
 
+def test_its_own_requests_say_who_asks_when_the_agents_do(tmp_path, monkeypatch):
+    """Claude Code with the MCP of 2026-07-28: no `initialize`, and the driver refuses a request without these."""
+    monkeypatch.setattr(gate.os, "_exit", lambda code: None)
+    who = {f"io.modelcontextprotocol/{key}": value for key, value in
+           (("protocolVersion", "2026-07-28"), ("clientInfo", {"name": "claude-code"}), ("clientCapabilities", {}))}
+    a = Agent(tmp_path, mode=APPROVE_ALL)
+    try:
+        assert "real mouse is theirs" in a.rpc("server/discover", {"_meta": who})["instructions"]
+        a.rpc("tools/list", {"_meta": who})
+        meta = {**who, "progressToken": 5, "claudecode/toolUseId": "t1"}
+        a.rpc("tools/call", {"name": "click", "arguments": {"pid": 1, "x": 5, "y": 6}, "_meta": meta})
+        for _ in range(100):  # the cursor can get there just after the answer
+            if a.pointer.did:
+                break
+            time.sleep(0.02)
+        assert a.pointer.did == [(105, 206), "press"]
+        rows = [json.loads(line) for line in a.log.read_text().splitlines()]
+        assert rows[0] == ["set_agent_cursor", {"session": "codex", "enabled": False}]
+        assert a.gate._who_asks == who  # and not what belongs to the agent's own call
+        no = a.rpc("tools/call", {"name": "click", "arguments": {"scope": "desktop"}, "_meta": who})
+        assert no["isError"] and no["resultType"] == "complete"
+    finally:
+        a.gate.over = True
+        a.driver.kill()
+        a.driver.wait()
+
+
 def test_the_agent_sees_only_what_is_for_it(agent):
     a = agent()
     assert {t["name"] for t in a.tools} == {"click", "hover", "get_window_state", "list_windows"}

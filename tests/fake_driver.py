@@ -11,17 +11,27 @@ WINDOW = {"pid": NUMBER, "window_id": NUMBER, "x": NUMBER, "y": NUMBER, "session
 TOOLS = {"click": WINDOW, "hover": WINDOW, "get_window_state": WINDOW, "list_windows": {},
          "set_agent_cursor": {"session": {"type": "string"}}, "get_agent_cursor_state": {"session": {"type": "string"}},
          "get_config": {}}
+WHO_ASKS = ("protocolVersion", "clientInfo", "clientCapabilities")  # in every request since MCP 2026-07-28
 
 
 def main() -> None:
     if "--help" in sys.argv:
         print("--legacy-mcp  List the full registry")
         return
-    at = None
+    at, greeted = None, False
     for line in sys.stdin:
         msg = json.loads(line)
         method, params = msg.get("method"), msg.get("params") or {}
-        if method == "initialize":
+        meta = params.get("_meta") or {}
+        greeted = greeted or method == "initialize"
+        if "id" in msg and not greeted and not all(f"io.modelcontextprotocol/{k}" in meta for k in WHO_ASKS):
+            error = {"code": -32602, "message": "Missing required per-request MCP metadata"}
+            print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}), flush=True)
+            continue
+        if method == "server/discover":
+            result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}, "resultType": "complete",
+                      "instructions": "run cua-driver grant"}
+        elif method == "initialize":
             result = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
                       "serverInfo": {"name": "cua-driver", "version": "0"}, "instructions": "run cua-driver grant"}
         elif method == "tools/list":
