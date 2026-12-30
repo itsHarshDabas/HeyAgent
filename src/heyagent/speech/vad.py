@@ -70,6 +70,10 @@ class Segmenter:
         audio = np.concatenate(self._buf)
         return audio.astype(np.float32) / 32768.0 if audio.dtype == np.int16 else audio.astype(np.float32)
 
+    def credit(self, frames: int) -> None:
+        """This many frames of the utterance that has just begun were speech."""
+        self._speech_frames = max(self._speech_frames, frames)
+
     def reset(self) -> None:
         self.in_speech = False
         self._buf = []
@@ -89,15 +93,18 @@ class Segmenter:
         low, mid, high = np.percentile(np.fromiter(self._recent, dtype=np.float32), (10, 50, 90))
         return float(mid) if high < low * 2 else None
 
-    def feed(self, frame: np.ndarray, boost: float = 1.0, learn_noise: bool = True) -> SegmentEvent | None:
-        """Feed one frame (float32 or int16). `boost` raises the bar, e.g. while we're talking.
+    def feed(self, frame: np.ndarray, boost: float = 1.0, learn_noise: bool = True,
+             speech: bool | None = None) -> SegmentEvent | None:
+        """Feed one frame (float32 or int16). `boost` raises the bar. `speech` says what this frame is,
+        instead of its loudness: while we talk, a loud frame may be our own voice.
 
         `learn_noise=False` stops the background-noise estimate from adapting. Pass it while our own
         voice is playing (and just after): otherwise the speaker echo is learnt as "background", the
         bar jumps several times higher, and a quick reply right after we stop talking is ignored.
         """
         level = rms(frame)
-        speech = self.is_speech(level, boost)
+        if speech is None:
+            speech = self.is_speech(level, boost)
         if not self.in_speech:
             if not speech:
                 # Track background noise only while nobody (us included) is talking.

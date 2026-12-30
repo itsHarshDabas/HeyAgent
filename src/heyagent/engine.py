@@ -29,6 +29,7 @@ from heyagent.plugins import Plugins
 from heyagent.sessions import SessionStore
 from heyagent.speech.audio import Microphone, Player, Speaker, chime, pick, rescan_devices
 from heyagent.speech.early import EarlyTranscript
+from heyagent.speech.echo import HITS, EchoGuard, Played
 from heyagent.speech.stt import STT, build_stt
 from heyagent.speech.tts import TTS, agent_voice, build_tts
 from heyagent.speech.vad import Segmenter, rms
@@ -102,9 +103,6 @@ def _echo_of(heard: str, said: str) -> bool:
 
 APPROVAL_HINT = "Yes. No. Yeah, go ahead. Sure, do it. Nope, wait. Yes, always."
 APPROVAL_MIN_SPEECH_MS = 100  # a crisp "yes" is shorter than the normal 250 ms floor
-ECHO_LEARN_FRAMES = 15  # frames of our own voice before trusting the echo estimate (~450 ms, once)
-ECHO_MARGIN = 2.0  # talking over the agent must be this many times louder than its echo
-BARGE_IN_FRAMES = 6  # loud frames in a row (30 ms each) that count as talking over the agent
 ECHO_HOLD_S = 0.6  # after we stop talking, the room (and the output buffer) still carries our voice
 EARLY_MS = 300  # transcribing starts after this much silence, in case your turn is over
 EARLY_IDLE_MS = 480  # the same outside a call, where most speech isn't for us
@@ -147,12 +145,11 @@ class Engine:
         self._min_speech_ms = int(cfg["audio"]["min_speech_ms"])
         self._spoke_at = 0.0  # last time our own voice was playing (echo guard)
         self._seg_over_us = False  # the current utterance started while we were (just) talking
+        self._cut_in = False  # it has already made the agent stop
         # Talking over the agent hushes the rest of that reply. Without this the agent kept streaming
         # new sentences into the speaker after a barge-in, so it "kept talking".
         self._turn_seq = 0
         self._hushed_turn = -1
-        self._echo_frames = 0
-        self._echo = 0.0  # how loud our own voice is at the mic (speaker echo), learnt while speaking
         self._approval_said = ""  # what we said while asking, to spot it echoing back
         self._exchanges: dict[str, team.Exchange] = {}  # agent you talk to -> what it asks other agents
         self._step: team.Step | None = None  # the running turn, when it belongs to one and isn't yours
@@ -817,6 +814,12 @@ class Engine:
         self._hushed_turn = self._turn_seq
         self.speaker.stop()
 
+    def _interrupted(self) -> None:
+        """Barge-in: you are talking over the agent."""
+        self._cut_in = True
+        self._hush()
+        self.bus.emit("barge_in", agent=self.active)
+
     def _run_turn(self, agent: Agent, text: str, turn: int | None = None, step: team.Step | None = None,
                   exchange: team.Exchange | None = None, asked: str | None = None) -> None:
         """One turn of an agent: for you, or (with `step`) as part of what agents do together.
@@ -1132,7 +1135,7 @@ class Engine:
         self._set_state("idle")
         self.bus.emit("state", state=self.state, agent=None, selected=self.selected, muted=self.muted)
         barge_in = bool(self.cfg["general"].get("barge_in", True))
-        boost_speaking = float(self.cfg["audio"].get("barge_in_ratio", 4.0))
+        guard = EchoGuard(getattr(self.player, "played", None) or Played(), self.segmenter.sample_rate)
         last_housekeeping = time.monotonic()
         if self.audio_enabled and self.cfg["general"].get("preload", True):
             threading.Thread(target=self._warm_up, daemon=True, name="warm-up").start()
@@ -1163,14 +1166,6 @@ class Engine:
                 speaking = self.speaker.busy
                 if speaking:
                     self._spoke_at = now
-                    # Learn how loud our own voice comes back through the mic: quick to follow it,
-                    # slow to rise on a jump (that may be the user talking over us).
-                    if self._echo < self.segmenter.noise * 2:
-                        rise = 0.3  # nothing learnt yet: catch up fast
-                    else:
-                        rise = 0.02 if level > self._echo * 2 else 0.1
-                    self._echo += (level - self._echo) * rise
-                    self._echo_frames += 1
                 echo_window = speaking or now - self._spoke_at < ECHO_HOLD_S
                 # A quick "yes" is shorter than a normal request; don't throw it away as a click.
                 self.segmenter.min_speech_ms = APPROVAL_MIN_SPEECH_MS if self._approvals else self._min_speech_ms
@@ -1184,26 +1179,34 @@ class Engine:
                         self._start_conversation(hit, greet=False)
                         self.segmenter.reset()
                         continue
-                if speaking:
-                    # Only as strict as the echo needs: with headphones (no echo) a normal voice
-                    # interrupts; with loud speakers the bar rises, up to barge_in_ratio.
-                    floor = max(self.segmenter.threshold, self.segmenter.noise * self.segmenter.ratio)
-                    if self._echo_frames < ECHO_LEARN_FRAMES:
-                        boost = boost_speaking  # echo not known yet: stay strict
-                    else:
-                        boost = max(1.5, self._echo * ECHO_MARGIN / floor)
-                    self.segmenter.start_frames = BARGE_IN_FRAMES  # ~180 ms, so echo peaks don't count
+                seg = self.segmenter
+                floor = max(seg.threshold, seg.noise * seg.ratio)
+                speech = None  # its loudness tells
+                if echo_window:
+                    # What the mic hears may be us. The guard knows what we play, and picks out what isn't that.
+                    over_us = guard.feed(frame, now - getattr(self.mic, "behind", lambda: 0.0)(), floor)
+                    if speaking:
+                        speech = over_us
+                    elif not seg.in_speech and guard.learnt:
+                        speech = guard.last  # just after our voice: a quick "yes" must still get through
                 else:
-                    boost = 1.0
-                    self.segmenter.start_frames = 3
-                ev = self.segmenter.feed(frame, boost=boost, learn_noise=not echo_window)
+                    guard.restart()
+                    if not seg.in_speech and level < floor:
+                        guard.quiet(frame)
+                was_in_speech = seg.in_speech
+                seg.start_frames = 1 if speaking else 3  # the guard has already seen more than one
+                ev = seg.feed(frame, learn_noise=not echo_window, speech=speech)
+                if was_in_speech and speaking and speech and not self._cut_in and self.active is not None:
+                    self._interrupted()  # you were talking already when the agent began
                 if ev is None:
                     self._transcribe_early()
                 if ev and ev.kind == "start":
                     self._seg_over_us = echo_window
+                    self._cut_in = False
+                    if speaking:
+                        seg.credit(HITS)  # a short "stop" is long enough, with what the guard has seen of it
                     if speaking and self.active is not None:
-                        self._hush()  # barge-in: the user is talking over us
-                        self.bus.emit("barge_in", agent=self.active)
+                        self._interrupted()
                     self._reload_models()
                     # Also while idle, so the bubble and TUI can show that the mic hears you.
                     self.bus.emit("user_speaking", agent=self.active)
