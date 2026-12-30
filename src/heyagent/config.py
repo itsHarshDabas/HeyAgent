@@ -130,7 +130,8 @@ DEFAULTS: dict[str, Any] = {
         "command": "cua-driver",
         "args": ["mcp"],
         "env": {},
-        # Some apps only take input from your real mouse. "ask" you every time, or "never" use it.
+        # Some apps only take input from your real mouse. "ask" you every time (not with "Approve all"),
+        # or "never" use it.
         "real_mouse": "ask",
     },
     "agents": {
@@ -399,7 +400,7 @@ max_messages = 6   # messages to other agents for one request, then they have to
 # Let agents read your screen and use your apps, each with a cursor of its own (needs Cua Driver:
 # irm https://cua.ai/driver/install.ps1 | iex). Every click and keystroke is asked out loud first.
 enabled = false
-real_mouse = "ask"   # some apps only take your real mouse: "ask" every time, or "never" use it
+real_mouse = "ask"   # some apps only take your real mouse: "ask" every time (not with "Approve all"), or "never" use it
 
 [web]
 port = 4392   # the page in your browser, http://127.0.0.1:4392 (open it with `heyagent web`)

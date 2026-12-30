@@ -10,7 +10,7 @@ HeyAgent's part:
   * hand the MCP server to every agent that takes one, only when `[computer_use] enabled = true`. It goes
     through cursor/gate.py, which keeps to the rules below and shows the agent's own cursor
   * sort every call into read (runs without asking), act (asks out loud) and takeover (asks out
-    loud every time; "yes, always" never covers it)
+    loud every time; "yes, always" never covers it, only "Approve all" does)
   * turn calls into short spoken requests like "click Save in Notepad"
 """
 
@@ -38,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
     "command": "cua-driver",
     "args": ["mcp"],
     "env": {},
-    # What only works with your real mouse: "ask" you every time, or "never" do it.
+    # What only works with your real mouse: "ask" you every time (not with "Approve all"), or "never" do it.
     "real_mouse": "ask",
 }
 
@@ -172,7 +172,7 @@ def _takes_over(inp: Any) -> bool:
     for d in _walk(inp):
         if str(d.get("delivery_mode", "")).lower() == "foreground":
             return True
-        if d.get("grant") == "existing-profile":
+        if d.get("grant") == "existing-profile" or d.get("foreground_fallback") is True:
             return True
     return False
 
@@ -186,8 +186,14 @@ def _steps(tool: str, inp: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     if tool == "run_steps":
         out = []
         for s in inp.get("steps") or []:
-            if isinstance(s, dict):
-                out.append((str(s.get("tool") or s.get("action") or ""), s.get("args") or s.get("arguments") or {}))
+            if not isinstance(s, dict):
+                continue
+            name = s.get("tool") or s.get("action")
+            if name:  # {"tool": ..., "args": {...}}, or the arguments next to the tool
+                args = s.get("args") or s.get("arguments") or {k: v for k, v in s.items() if k not in ("tool", "action")}
+            else:  # {"click": {...}}
+                name, args = next(iter(s.items()), ("", {}))
+            out.append((str(name), args if isinstance(args, dict) else {}))
         return out
     if tool == "computer":  # packed tool: {"view": N, "actions": [...]}
         out = []
@@ -208,7 +214,7 @@ def _steps(tool: str, inp: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def classify(tool_name: str, tool_input: dict[str, Any] | None) -> str:
-    """READ (no question), ACT (ask once, "always" allowed) or TAKEOVER (ask every time)."""
+    """READ (no question), ACT (ask once, "always" allowed) or TAKEOVER (ask every time). "Approve all" asks about none."""
     tool = tool_name[len(TOOL_PREFIX):] if is_computer_tool(tool_name) else tool_name
     inp = tool_input or {}
     if _takes_over(inp) and not tool.startswith(_READ_PREFIXES):

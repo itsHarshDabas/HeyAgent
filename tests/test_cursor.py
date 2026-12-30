@@ -106,7 +106,7 @@ class Agent:
         threading.Thread(target=self.gate.run, args=(self.source,), daemon=True).start()
         self.ids = 0
 
-    def ask(self, data, agent, timeout, summary, tool_key, once):
+    def ask(self, data, agent, timeout, summary, tool_key, once, big=False):
         self.asked.append((summary, once))
         if self.answer is None:
             return None
@@ -216,23 +216,61 @@ def test_a_click_on_the_whole_screen_never_happens(agent, how, mode):
     assert a.asked == [] and a.driven() == []
 
 
-def test_the_real_mouse_is_asked_about_even_with_approve_all(agent):
+def test_approve_all_asks_nothing_and_only_that(agent):
     a = agent(mode=APPROVE_ALL)
     assert a.tool("click", pid=1, x=1, y=1) == "click done"
-    assert a.asked == []
     assert a.tool("click", pid=1, x=1, y=1, delivery_mode="foreground") == "click done"
-    assert a.asked == [("take over your mouse and keyboard for a moment to click", True)]
+    assert a.asked == []
 
 
-def test_never_means_never(agent):
-    a = agent(real_mouse="never")
+@pytest.mark.parametrize("how, question", [
+    ({"element_token": "s0000000a:37"}, 'press "Create pull request"'),
+    ({"pid": 1, "window_id": 2, "x": 250, "y": 280}, 'press "Create pull request"'),
+    ({"pid": 1, "x": 500, "y": 560, "coordinate_space": {"width": 2000, "height": 1400}}, 'press "Create pull request"'),
+    ({"pid": 1, "window_id": 2, "x": 357, "y": 277, "ask_first": "send the form"}, "send the form"),
+    ({"element_token": "s0000000a:39"}, None),
+    ({"pid": 1, "window_id": 2, "x": 357, "y": 277}, None),
+    ({"pid": 1, "window_id": 2, "x": 500, "y": 226}, None),  # only a heading
+    ({"element_token": "unknown:1"}, None)])
+@pytest.mark.parametrize("answer", ["allow", "deny"])
+def test_approve_all_asks_before_a_big_button(agent, how, question, answer):
+    a = agent(mode=APPROVE_ALL, answer=answer)
+    a.tool("get_window_state", pid=1, window_id=2)
+    a.tool("get_window_state", pid=1, window_id=2, since="latest")
+    said = a.tool("click", **how)
+    assert a.asked == ([(question, False)] if question else [])
+    assert said.startswith("no: ") == bool(question and answer == "deny")
+    assert not any("ask_first" in row[1] for row in a.driven())  # the driver doesn't know it
+
+
+def test_an_agent_can_say_that_a_step_is_big_only_with_approve_all(agent):
+    def offered(a):
+        return {t["name"] for t in a.tools if "ask_first" in t["inputSchema"]["properties"]}
+
+    a = agent(mode=APPROVE_ALL)
+    assert offered(a) == {"click"} and "ask_first" in a.rpc("initialize", {})["instructions"]
+    a = agent(mode=ASK)
+    assert offered(a) == set() and "ask_first" not in a.rpc("initialize", {})["instructions"]
+
+
+@pytest.mark.parametrize("mode", [ASK, ""])
+def test_the_real_mouse_is_asked_about_every_time(agent, mode):
+    a = agent(mode=mode)
+    for _ in range(2):
+        assert a.tool("click", pid=1, x=1, y=1, delivery_mode="foreground") == "click done"
+    assert a.asked == [("take over your mouse and keyboard for a moment to click", True)] * 2
+
+
+@pytest.mark.parametrize("mode", [ASK, APPROVE_ALL])
+def test_never_means_never(agent, mode):
+    a = agent(real_mouse="never", mode=mode)
     assert a.tool("click", pid=1, x=1, y=1, delivery_mode="foreground").startswith("no: ")
     assert a.asked == [] and a.driven() == []
 
 
 def test_read_only_looks_and_does_not_touch(agent):
     a = agent(mode=READ_ONLY)
-    assert a.tool("get_window_state", pid=1) == "get_window_state done"
+    assert a.tool("get_window_state", pid=1).startswith("window_id=2")
     assert "read-only" in a.tool("click", pid=1, x=1, y=1)
     assert [t for t, _ in a.driven()] == ["get_window_state"]
 

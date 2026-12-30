@@ -9,7 +9,7 @@ LABELS = {ASK: "Ask for approval", READ_ONLY: "Read-only", APPROVE_ALL: "Approve
 ABOUT = {
     ASK: "Asks you before it changes files or runs commands",
     READ_ONLY: "Looks at your files and changes nothing",
-    APPROVE_ALL: "Does everything without asking",
+    APPROVE_ALL: "Does everything without asking. In your apps it still asks before something big, like sending",
 }
 # What an agent hears when it tries.
 READ_ONLY_REASON = ("The user has put you in read-only mode: you can look at things, not change them. Don't try another "
