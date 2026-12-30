@@ -69,9 +69,13 @@ def close_requested() -> bool:
 
 def close(timeout: float = CLOSE_S) -> bool:
     """Close the bubble, whoever opened it. True once it is gone."""
-    _close_file().touch()
+
+    def gone() -> bool:
+        _close_file().touch()  # again and again: a bubble that has only just opened clears old requests first
+        return not is_open()
+
     try:
-        return _wait_for(lambda: not is_open(), timeout)
+        return _wait_for(gone, timeout)
     finally:
         _close_file().unlink(missing_ok=True)
 
@@ -114,14 +118,17 @@ def toggle(cfg_path: str | None = None) -> bool | None:
 def run(cfg: dict[str, Any], cfg_path: str | None = None) -> int:
     if not available():
         raise RuntimeError(missing() or INSTALL_HINT)
+    from PySide6.QtCore import qInstallMessageHandler
     from PySide6.QtWidgets import QApplication
 
     from heyagent.bubble.window import run_bubble
     from heyagent.daemon import ensure_current
 
     # Before the lock: without a screen Qt ends the program here, and whoever opened the bubble takes the
-    # lock as the sign that it is there.
+    # lock as the sign that it is there. On Windows, Qt says why only to a debugger unless it is asked to.
+    before = qInstallMessageHandler(lambda _kind, _where, text: print(text, file=sys.stderr, flush=True))
     app = QApplication.instance() or QApplication(sys.argv[:1])  # noqa: F841
+    qInstallMessageHandler(before)
     lock = _lock()
     # Not at once: is_open() in another process holds the lock for a blink while it looks.
     if not lock.tryLock(500) and lock.error() == lock.LockError.LockFailedError:
