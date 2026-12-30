@@ -51,7 +51,7 @@ The first run downloads the speech models once (Whisper `small.en`, about 250 MB
 2. **Wake:** a soft chime plays. If you said more ("Hey Codex, run the tests"), that goes straight to the agent. If you only said the wake word, the agent answers "Yeah?".
 3. **Talking:** your speech is transcribed and sent to that agent's session. Its reply is spoken sentence by sentence as it streams in. If the agent takes a while, it says "One sec." so you know it heard you.
 4. **Tools and approvals:** the agent uses all its normal tools (editing files, running commands, MCP servers). You see each step live in the TUI ("Running npm test", "Editing auth.py"). Before Claude Code runs a command or changes a file, it asks out loud, for example "Claude wants to run npm install. Yes or no?" Say **"yes"** (or "yeah", "sure", "go ahead", "do it", "no problem"...), **"no"** (or "wait", "not now"...) or **"yes, always"** (allows that tool for the rest of the call), or press Y / A / N on the card that pops up. A short chime confirms your answer; if HeyAgent didn't catch it, it asks once more.
-5. **Interrupt:** start talking while it speaks and it stops to listen (barge-in, best with headphones), or press `Esc` in the TUI.
+5. **Interrupt:** start talking while it speaks and it stops to listen (barge-in, also without headphones), or press `Esc` in the TUI.
 6. **Switch:** say "Hey Gemini" mid-call to hand over to another agent.
 7. **Team up:** say "have Codex review this" and the agents sort it out over text, then you hear the result. See [Agents working together](#agents-working-together).
 8. **Hang up:** say "bye" or "that's all", or just stay quiet for 12 seconds.
@@ -405,7 +405,7 @@ If you want more: a smaller `silence_ms` ends your turn sooner (but cuts you off
 [general]
 default_agent = "claude"
 conversation_timeout = 12.0   # seconds of quiet before the call ends
-barge_in = true               # talk over the agent to interrupt (best with headphones)
+barge_in = true               # talk over the agent to interrupt it
 thinking_filler_after = 6.0   # say "One sec." if there is no answer after 6 seconds; 0 to disable
 keep_ready = true             # start agents early and keep Claude Code open during a call
 preload = true                # load the speech models at the start, not when you first speak
@@ -569,6 +569,7 @@ src/heyagent/
   speech/stt.py      faster-whisper (local) / OpenAI (cloud)
   speech/early.py    recognizing speech while the pause that ends your turn runs
   speech/tts.py      Kokoro / Piper / system voice (local), OpenAI / ElevenLabs (cloud)
+  speech/echo.py     telling your voice from HeyAgent's own, coming back from the speakers
   speech/audio.py    mic capture, interruptible playback, sentence streaming
   computer.py        which screen tools only look, which act, and which would take your mouse
   cursor/            the agents' own cursors, and the gate between an agent and Cua Driver
@@ -591,7 +592,6 @@ pytest
 ## Roadmap
 
 - Optional realtime speech-to-speech backends (OpenAI Realtime, Gemini Live), off by default
-- Acoustic echo cancellation so barge-in works on laptop speakers without headphones
 - Tray icon and global push-to-talk hotkey
 - Pre-trained "hey claude / codex / gemini" openWakeWord models
 

@@ -21,7 +21,7 @@ DEFAULTS: dict[str, Any] = {
         # After a reply, keep listening this many seconds without needing the wake word again.
         "conversation_timeout": 12.0,
         "end_phrases": ["bye", "goodbye", "that's all", "thats all", "stop listening", "hang up", "thank you bye"],
-        # Interrupt the agent's voice by talking over it (works best with headphones).
+        # Interrupt the agent's voice by talking over it.
         "barge_in": True,
         # Say a short filler ("One sec.") when the agent takes longer than this to answer, in seconds. A
         # reply that comes sooner is spoken without one. 0 disables.
@@ -47,7 +47,6 @@ DEFAULTS: dict[str, Any] = {
         # Speech detection: a frame is speech if its loudness is above both of these.
         "vad_threshold": 0.008,  # absolute RMS floor (0..1)
         "vad_ratio": 3.0,  # times the measured background noise
-        "barge_in_ratio": 4.0,  # extra multiplier while HeyAgent is speaking (echo guard)
         "silence_ms": 800,  # this much silence ends your turn
         "min_speech_ms": 250,
         "max_utterance_s": 30,
@@ -368,7 +367,7 @@ TEMPLATE = '''# HeyAgent configuration. Everything here is optional; delete what
 [general]
 default_agent = "claude"
 conversation_timeout = 12.0   # seconds HeyAgent keeps listening after a reply
-barge_in = true               # talk over the agent to interrupt it (best with headphones)
+barge_in = true               # talk over the agent to interrupt it
 approvals = "voice"           # Claude Code asks "run npm test, yes or no?" and you answer yes / no / always
                               # change what one agent may do in HeyAgent (F4) or with `permission` below
 

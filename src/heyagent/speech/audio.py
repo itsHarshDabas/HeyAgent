@@ -11,6 +11,8 @@ from typing import Any, Callable
 
 import numpy as np
 
+from heyagent.speech.echo import Played
+
 
 def _sd():
     try:
@@ -74,6 +76,10 @@ class Microphone:
         except queue.Empty:
             return None
 
+    def behind(self) -> float:
+        """How many seconds ago the frame that read() returned last was heard."""
+        return self.q.qsize() * self.frame / self.sample_rate
+
     def drain(self) -> None:
         while not self.q.empty():
             try:
@@ -116,6 +122,7 @@ class Player:
         self._stop = threading.Event()
         self.playing = threading.Event()
         self.level = 0.0  # loudness of what is playing now (RMS), for the animations
+        self.played = Played()  # what the microphone may hear of it
 
     def arm(self) -> None:
         """Forget an earlier stop(). Separate from play(), because clearing it there lost a stop()
@@ -128,13 +135,16 @@ class Player:
         self.playing.set()
         block = max(256, sample_rate // 20)
         try:
+            rows = Played.analyse(audio, sample_rate)
             with _playback, sd.OutputStream(samplerate=sample_rate, channels=1, dtype="float32", device=self.device) as out:
                 for i in range(0, len(audio), block):
                     if self._stop.is_set():
                         out.abort()  # drop what is still in the buffer instead of playing it out
+                        self.played.cut()
                         return False
                     part = np.ascontiguousarray(audio[i : i + block], dtype=np.float32)
                     self.level = float(np.sqrt(np.mean(part * part)))
+                    self.played.add(rows[i * 100 // sample_rate : (i + block) * 100 // sample_rate])
                     out.write(part.reshape(-1, 1))
             return True
         finally:
