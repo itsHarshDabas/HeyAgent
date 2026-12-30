@@ -365,6 +365,7 @@ class Bubble(QWidget):
         self._through = False
         self._menu: QMenu | None = None
         self._model_menu: QMenu | None = None  # inside it, filled when the list of models arrives
+        self._plugin_menu: QMenu | None = None  # the same for plugins
         self._anchor = self._load_anchor()
 
         self.title_font = QFont()
@@ -422,6 +423,8 @@ class Bubble(QWidget):
         self.model.apply(ev)
         if ev.get("type") == "models" and ev.get("agent") == self.model.focus and self._model_menu is not None:
             self._fill_models(self._model_menu)
+        if ev.get("type") == "plugins" and self._plugin_menu is not None:
+            self._fill_plugins(self._plugin_menu)
 
     def _start_daemon(self) -> None:
         if self._starting or self._start is None:
@@ -1015,6 +1018,10 @@ class Bubble(QWidget):
             menu.addAction("New session", lambda: self.link.send(m.new_session()))
             menu.addSeparator()
         if m.connected:
+            self._plugin_menu = self._submenu(menu, "Add plugin")
+            self._fill_plugins(self._plugin_menu)
+            self.link.send([{"cmd": "plugins"}])
+            menu.addSeparator()
             names = {"mute": "Mute", "unmute": "Unmute", "stop": "Stop", "hangup": "End call"}
             keys = [k for k in m.controls() if k != "hangup"] + (["hangup"] if m.active else [])
             for key in keys:
@@ -1029,7 +1036,7 @@ class Bubble(QWidget):
         try:
             menu.exec(ev.globalPos())
         finally:
-            self._menu_open, self._menu, self._model_menu = False, None, None
+            self._menu_open, self._menu, self._model_menu, self._plugin_menu = False, None, None, None
             self._press, self._dragging = None, False
             menu.deleteLater()
 
@@ -1068,6 +1075,15 @@ class Bubble(QWidget):
                     [{"cmd": "set_model", "agent": agent, "model": i}]))
         if agent not in m.models or m.models[agent].get("loading"):
             menu.addAction("Looking for more…").setEnabled(False)
+
+    def _fill_plugins(self, menu: QMenu) -> None:
+        menu.clear()
+        for text, cmds in self.model.plugin_menu():
+            act = menu.addAction(text)
+            act.setEnabled(bool(cmds))
+            act.triggered.connect(lambda _=False, c=cmds: self.link.send(c))
+        if menu.isEmpty():
+            menu.addAction("Looking…").setEnabled(False)
 
     def _fill_permissions(self, menu: QMenu) -> None:
         """What the agent in use may do. What it can't promise is there too, but can't be picked."""

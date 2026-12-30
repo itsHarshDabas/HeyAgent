@@ -98,6 +98,9 @@ PAGE_ICONS = {
     "permission": '<path d="M12 3.2l7.2 2.6v5.4c0 4.6-2.9 7.9-7.2 9.6-4.3-1.7-7.2-5-7.2-9.6V5.8z" fill="none" '
                   'stroke="{ink}" stroke-width="2.2" stroke-linejoin="round"/><path d="M8.9 11.8l2.3 2.3 4-4.2" '
                   'fill="none" stroke="{ink}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    # A plug.
+    "plugin": '<path d="M9 3.5v4.7M15 3.5v4.7M6.2 8.2h11.6v3a5.8 5.8 0 0 1-11.6 0zM12 17v3.8" fill="none" '
+              'stroke="{ink}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
     "agent": '<circle cx="12" cy="12" r="5" fill="{ink}"/>',
 }
 

@@ -22,6 +22,7 @@ from heyagent.permissions import APPROVE_ALL
 from heyagent.stage import QUIET
 from heyagent.tui_models import ModelScreen
 from heyagent.tui_permissions import PermissionScreen
+from heyagent.tui_plugins import PluginScreen
 from heyagent.tui_widgets import (
     AMBER, BG, FAINT, GREEN, GREY, INSTALL, LINE, MUTED, PANEL, PANEL_2, RED, STAGE_ICONS, STATE_LABEL, TEXT,
     AgentClicked, AgentRow, AgentTab, ChatView, KeyBar, MessageBox, StageView, agent_color, chip, gradient, logo, meter,
@@ -284,6 +285,7 @@ class HelpScreen(ModalScreen[None]):
         ("F2", "mute the microphone"),
         ("F3", "pick the model it runs on, also from Ollama or LM Studio"),
         ("F4", "ask for approval, read-only or approve all"),
+        ("F5", "add a plugin, like HeyRemote for your phone"),
         ("Ctrl+O", "pick a voice for the selected agent"),
         ("Ctrl+N", "start a new session with the agent"),
         ("Ctrl+B", "open or close the floating bubble"),
@@ -362,6 +364,7 @@ class HeyAgentApp(App):
         Binding("ctrl+o", "voices", "Voices"),
         Binding("f3", "models", "Model"),
         Binding("f4", "permission", "Permission"),
+        Binding("f5", "plugins", "Add plugin"),
         Binding("ctrl+n", "new_session", "New session"),
         Binding("ctrl+r", "reconnect", "Reconnect", show=False),
         Binding("ctrl+b", "bubble", "Bubble"),
@@ -616,6 +619,12 @@ class HeyAgentApp(App):
         elif t == "models":
             if isinstance(self.screen, ModelScreen) and self.screen.agent == who:
                 self.screen.show(ev)
+        elif t == "plugins":
+            if isinstance(self.screen, PluginScreen):
+                self.screen.show(ev)
+            if ev.get("note"):
+                self.notify(str(ev["note"]), title="Plugins", severity="error" if ev.get("failed") else "information",
+                            timeout=10, markup=False)
         elif t == "dequeued":
             chat.sent(str(who), "not sent" if ev.get("dropped") else "")
         elif t == "approval":
@@ -1011,6 +1020,12 @@ class HeyAgentApp(App):
         info = self._info(self.selected)
         if info.get("permissions"):
             self.push_screen(PermissionScreen(info, self._color_of(self.selected)))
+
+    def action_plugins(self) -> None:
+        if isinstance(self.screen, (PluginScreen, ApprovalScreen)):
+            return
+        self.push_screen(PluginScreen(self._color_of(self.selected)))
+        self.send({"cmd": "plugins"})
 
     def action_reconnect(self) -> None:
         if self.connected or self._start is None:

@@ -59,10 +59,11 @@ body[data-mood="approval"] {
   justify-items: center;
   padding: 20px 24px 26px;
 }
-#stage > header { display: grid; grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr); align-items: center; gap: 16px; width: 100%; }
+#stage > header { display: grid; grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr); align-items: center; gap: 10px; width: 100%; }
 h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
 h1 img { flex: none; }
-#open-help { justify-self: end; }
+#more { display: flex; justify-self: end; }
+#more .plain { width: 34px; }
 .plain { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; transition: background 0.15s; }
 .plain:hover { background: var(--glass); }
 
@@ -264,6 +265,18 @@ dialog footer { display: flex; align-items: center; justify-content: flex-end; g
 #permission-list button:disabled { opacity: 0.62; cursor: default; }
 #permission-list b { font-weight: 600; }
 #permission-list span { font-size: 14px; color: var(--soft); }
+#plugin-list { display: grid; gap: 10px; margin: 10px -8px 0; padding: 0; list-style: none; overflow-y: auto; }
+#plugin-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 18px; border-radius: 18px; background: var(--raised); }
+#plugin-list li > div:first-child { flex: 1 1 260px; min-width: 0; }
+#plugin-list b { font-weight: 600; }
+#plugin-list em { margin-inline-start: 10px; font-style: normal; font-size: 14px; color: var(--soft); }
+#plugin-list p { margin: 3px 0 0; font-size: 14px; color: var(--soft); }
+#plugin-list .next, #plugin-list a { color: var(--ink); }
+#plugin-list .error { color: light-dark(#b3261e, #ff9a92); overflow-wrap: anywhere; }
+#plugin-note:not(:empty) { margin: 14px 0 0; }
+#plugin-list .acts { display: flex; flex-direction: row-reverse; align-items: center; gap: 4px; }
+#plugin-list .solid { height: 40px; padding: 0 20px; }
+#plugin-list .quiet { margin: 0; padding: 0 12px; }
 #open-permissions.free, #open-permissions.free svg { color: light-dark(#9a5b00, #f7b955); }
 #model-note { margin-top: 12px; font-size: 14px; color: var(--soft); }
 #model-now { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }

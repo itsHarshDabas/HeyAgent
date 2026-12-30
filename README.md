@@ -131,6 +131,24 @@ Not every agent can keep to every mode. HeyAgent shows that instead of pretendin
 - Until you pick a mode, Codex, Gemini, OpenCode, Kilo Code and DeepSeek Harness go by their own settings.
 - [Computer use](#computer-use-let-agents-see-and-use-your-apps) goes by the same mode, whichever agent it is.
 
+## Plugins
+
+More tools that work with HeyAgent, installed from inside it:
+
+| Plugin | What it does |
+|---|---|
+| **[HeyRemote](https://github.com/itsHarshDabas/HeyRemote)** | Your agents and your PC's scripts on your phone, encrypted, over your own Wi-Fi |
+| **HeyCrew** | A crew of agents that plans, builds and reviews, led from your phone. Coming soon |
+
+| Where | How |
+|---|---|
+| Terminal UI | `F5`, then Enter to install. Enter again opens it, `U` updates it, `X` removes it |
+| Web page | `+`, or the plug button |
+| Bubble | Right-click, then **Add plugin** |
+| Command line | `heyagent plugins` lists them. `heyagent plugins add heyremote` installs one, `open`, `update` and `remove` do what they say |
+
+A plugin is installed into the same Python as HeyAgent, from PyPI. HeyAgent only installs what is on this list. On Windows, opening one gives it a window of its own; on macOS and Linux HeyAgent shows the command to run.
+
 ## New session
 
 Start fresh when an agent should forget the conversation: `Ctrl+N` in the terminal UI, **New session** on the web page, right-click the bubble and pick **New session**, or run `heyagent sessions reset claude`.
@@ -149,6 +167,7 @@ Start fresh when an agent should forget the conversation: `Ctrl+N` in the termin
 | `heyagent say "hello" --voice bm_george` | Speak any text |
 | `heyagent models claude opus` | Pick the model an agent runs on. Without the last word it lists them. See [Models](#models) |
 | `heyagent permissions claude read-only` | Pick what an agent may do. Without the last word it lists the modes. See [Permissions](#permissions) |
+| `heyagent plugins` | More tools for HeyAgent, like HeyRemote for your phone. `heyagent plugins add heyremote` installs one. See [Plugins](#plugins) |
 | `heyagent computer on` | Let agents see and use your apps, each with its own colored cursor (`off` stops it, `cursors` shows them). See [Computer use](#computer-use-let-agents-see-and-use-your-apps) |
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
@@ -178,6 +197,7 @@ The HeyAgent bubble shows what is going on (sleeping, listening, hearing you, th
 | `Ctrl+O` | Pick a voice for the selected agent (Enter previews, S saves) |
 | `F3` | Pick the model for the selected agent, local ones too |
 | `F4` | Pick what the selected agent may do: ask for approval, read-only or approve all |
+| `F5` | Add a [plugin](#plugins) |
 | `Ctrl+N` | Start a fresh session for the selected agent |
 | `Ctrl+B` | Open the floating bubble, or close it |
 | `F2` | Mute the microphone |
@@ -286,6 +306,7 @@ This starts HeyAgent if needed and opens the page. There is nothing to install o
 | `1` to `9` | Switch agent. In a call, the call moves to that agent |
 | `V` | Pick a voice, and hear each one first |
 | `S` | Pick a model |
+| `+` | Add a [plugin](#plugins) |
 | `/` | Write a message |
 | `Y` / `A` / `N` | Allow, always, deny |
 | `?` | Everything you can say and press |

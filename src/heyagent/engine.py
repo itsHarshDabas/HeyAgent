@@ -25,6 +25,7 @@ from heyagent.agents.base import MESSAGE_END
 from heyagent.events import EventBus
 from heyagent.models import as_dicts, short_name
 from heyagent.permissions import LABELS
+from heyagent.plugins import Plugins
 from heyagent.sessions import SessionStore
 from heyagent.speech.audio import Microphone, Player, Speaker, chime, pick, rescan_devices
 from heyagent.speech.early import EarlyTranscript
@@ -159,6 +160,7 @@ class Engine:
         self._told: dict[tuple[str, str], float] = {}  # (agent, other) -> which work of the other it knows
         self._models: dict[str, tuple[float, list[Any]]] = {}  # agent -> when it was asked, its own models
         self._picking = threading.Lock()
+        self.plugins = Plugins(changed=self._emit_plugins)
         self._offered: dict[str, list[str]] = {}  # agent -> the agents its last question to you was about
 
         a = cfg["audio"]
@@ -394,6 +396,9 @@ class Engine:
         elif c == "set_permission":
             if agent in self.agents:
                 self._set_permission(self.agents[agent], cmd)
+        elif c in ("plugins", "plugin"):  # installing takes a minute, and even the list reads the disk
+            threading.Thread(target=self._plugin if c == "plugin" else self._emit_plugins, daemon=True, name=c,
+                             args=(cmd,) if c == "plugin" else ()).start()
         elif c == "say":
             self.speaker.say(cmd.get("text", ""), cmd.get("voice") or self.voice_for(agent))
         elif c == "turn_done":
@@ -409,6 +414,22 @@ class Engine:
             self._remote_audio(cmd, agent)
         elif c == "shutdown":
             self._stop.set()
+
+    # --------------------------------------------------------------- plugins
+    def _emit_plugins(self, **outcome: Any) -> None:
+        self.bus.emit("plugins", plugins=self.plugins.rows(), **outcome)
+
+    def _plugin(self, cmd: dict[str, Any]) -> None:
+        """Install, remove or open one. Every window hears how it went: a `plugins` event with a `note`."""
+        work = {"install": self.plugins.install, "remove": self.plugins.remove,
+                "open": self.plugins.open}.get(str(cmd.get("do")))
+        if work is None:
+            return
+        try:
+            note, failed = work(str(cmd.get("id") or "")), False
+        except (OSError, RuntimeError, ValueError) as e:
+            note, failed = str(e), True
+        self._emit_plugins(note=note, failed=failed)
 
     # ---------------------------------------------------------------- models
     def _list_models(self, agent: Agent, cmd: dict[str, Any]) -> None:

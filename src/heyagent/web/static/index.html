@@ -22,7 +22,10 @@
   <header>
     <h1><img src="/favicon.svg" alt="" width="30" height="30"><span>HeyAgent</span></h1>
     <div id="agents" role="group" aria-label="Agents"></div>
-    <button class="plain" id="open-help" aria-label="Help" title="Help (?)"><svg><use href="#i-help"/></svg></button>
+    <div id="more">
+      <button class="plain" id="open-plugins" aria-label="Add a plugin" title="Add a plugin (+)"><svg><use href="#i-plugin"/></svg></button>
+      <button class="plain" id="open-help" aria-label="Help" title="Help (?)"><svg><use href="#i-help"/></svg></button>
+    </div>
   </header>
 
   <div id="bubble">
@@ -100,6 +103,17 @@
       <button class="plain" value="close" aria-label="Close"><svg><use href="#i-cross"/></svg></button>
     </header>
     <div id="permission-list" role="group" aria-labelledby="permissions-title"></div>
+  </form>
+</dialog>
+
+<dialog id="plugins" aria-labelledby="plugins-title">
+  <form method="dialog">
+    <header>
+      <h2 id="plugins-title">Add a plugin</h2>
+      <button class="plain" value="close" aria-label="Close"><svg><use href="#i-cross"/></svg></button>
+    </header>
+    <ul id="plugin-list"></ul>
+    <p id="plugin-note" role="status"></p>
   </form>
 </dialog>
 

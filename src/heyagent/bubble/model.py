@@ -88,6 +88,7 @@ class BubbleModel:
     def __init__(self) -> None:
         self.agents: list[dict[str, Any]] = []
         self.models: dict[str, dict[str, Any]] = {}  # agent -> its last `models` event
+        self.plugins: list[dict[str, Any]] = []
         self.selected = ""
         self.active: str | None = None
         self.state = "offline"
@@ -174,6 +175,12 @@ class BubbleModel:
                 self.agents = [by_name.get(a["name"], a) for a in self.agents] or list(by_name.values())
         elif t == "models":
             self.models[str(ev.get("agent"))] = ev
+        elif t == "plugins":
+            self.plugins = list(ev.get("plugins") or [])
+            if ev.get("failed"):
+                self.error = ("PLUGINS", str(ev.get("note")), now + ERROR_S + len(str(ev.get("note"))) / 30)
+            elif ev.get("note"):
+                self._note("Plugins", str(ev["note"]))
         elif t == "speaking":
             self.caption = str(ev.get("text") or "")
             self.spoken_at, self.spoken_s = now, float(ev.get("seconds") or 0.0)
@@ -413,6 +420,16 @@ class BubbleModel:
         if current and not any(current == i for rows in groups.values() for i, _ in rows):
             groups[""].append((current, str(self.info().get("model_name") or current)))
         return list(groups.items())
+
+    def plugin_menu(self) -> list[tuple[str, list[dict[str, Any]]]]:
+        """[(what to call it, what to send)] with nothing to send for what can't be picked now."""
+        out = []
+        for p in self.plugins:
+            do = {"available": "install", "installed": "open"}.get(p["state"])
+            text = {"available": f"Install {p['label']}", "installed": f"Open {p['label']}",
+                    "soon": f"{p['label']} (coming soon)"}.get(p["state"], f"{p['label']} ({p['state']}…)")
+            out.append((text, [{"cmd": "plugin", "do": do, "id": p["id"]}] if do else []))
+        return out
 
     def pick(self, name: str) -> list[dict[str, Any]]:
         """Switch straight to one agent."""
