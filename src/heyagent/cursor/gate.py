@@ -4,7 +4,7 @@ The agent talks to this as its MCP server for the screen, and this talks to `cua
 rules hold for every agent, whatever its own permission settings are:
   * looking is free, acting asks you out loud (or not at all, with "Approve all")
   * whatever would move your real mouse is refused when there is another way, and else asked every time
-  * the agent's own cursor, in its color, goes to where it works
+  * the agent's own cursor, in its color, goes to where it works. Its subagents get smaller ones with their names
 """
 
 from __future__ import annotations
@@ -17,15 +17,18 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from typing import IO, Any, Callable
 
 from heyagent import computer
-from heyagent.cursor.window import Pointer
+from heyagent.cursor import helpers
+from heyagent.cursor.window import SMALL, Pointer
 from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 from heyagent.proc import NO_WINDOW, kill_tree
 
 POLL_S = 0.03  # how often to look where the driver works while it does
 ANSWER_S = 5.0  # for our own short questions to the driver
+PUT_AWAY_S = 60.0  # after a subagent's last call. Its cursor has faded by then, and comes back if it goes on
 
 # Nothing for an agent: they are about the driver itself, or the gate does them.
 HIDDEN = {
@@ -47,14 +50,28 @@ ONLY_LOOK = ("Refused: the user has put you in read-only mode, so you can look a
 NOBODY = "Refused: HeyAgent isn't running, so nobody could ask the user."
 
 
+class _Hand:
+    """Whose turn it is on the screen: the agent, or one of its subagents."""
+
+    def __init__(self, session: str, pointer: Any) -> None:
+        self.session, self.pointer = session, pointer
+        self.used = time.monotonic()
+
+
 class Gate:
     def __init__(self, driver: Any, out: IO[bytes], pointer: Any, *, agent: str, mode: str = ASK,
                  timeout: float = 90, real_mouse: str = "ask",
-                 ask: Callable[..., dict[str, Any] | None] | None = None) -> None:
+                 ask: Callable[..., dict[str, Any] | None] | None = None,
+                 ask_whose: Callable[[str, str], dict[str, Any] | None] | None = None,
+                 new_pointer: Callable[[str], Any] | None = None) -> None:
         self.driver, self.out, self.pointer = driver, out, pointer
         self.agent, self.mode, self.timeout, self.real_mouse = agent, mode, timeout, real_mouse
         self._ask = ask or _ask_daemon
+        self._ask_whose = ask_whose or helpers.ask_daemon
+        self._new_pointer = new_pointer  # a small one for a subagent, by its name
         self.own_cursor = pointer is not None
+        self._helpers: dict[str, _Hand] = {}
+        self._helpers_seen = itertools.count(1)
         self.over = False  # the agent went away
         self._takes_session: set[str] = set()  # tools with a `session`, which says whose cursor it is
         self._methods: dict[Any, str] = {}  # what the agent asked for, by id
@@ -164,6 +181,7 @@ class Gate:
         if tool in HIDDEN:
             self._refuse(rid, "Refused: HeyAgent takes care of that.")
             return
+        added = inp.pop(computer.HELPER, None) if isinstance(inp, dict) else None
         why = self._objection(tool, inp)
         if rid in self._cancelled:  # the agent stopped waiting while you were asked
             self._cancelled.discard(rid)
@@ -172,15 +190,18 @@ class Gate:
             self._refuse(rid, why)
             return
         if tool in self._takes_session:
-            params["arguments"] = inp = {**inp, "session": self.agent}
+            hand = self._hand(helpers.whose(params, added, lambda number: self._ask_whose(self.agent, number)))
+            params["arguments"] = inp = {**inp, "session": hand.session}
             msg = {**msg, "params": params}
+        else:
+            hand = self._hand(None)
         acts = not computer.only_looks(tool, inp)
         if self.own_cursor and tool in self._takes_session:
-            self._question("set_agent_cursor", session=self.agent, enabled=False)  # or there would be two
+            self._question("set_agent_cursor", session=hand.session, enabled=False)  # or there would be two
         done = self._busy[rid] = threading.Event()
         self._to_driver(msg)
         if self.own_cursor:
-            self._follow(done, press=tool in _PRESSES, moves=acts or tool == "hover")
+            self._follow(hand, done, press=tool in _PRESSES, moves=acts or tool == "hover")
         done.wait()
 
     def _objection(self, tool: str, inp: dict[str, Any]) -> str | None:
@@ -207,23 +228,50 @@ class Gate:
         return None if said["permissionDecision"] == "allow" else said["permissionDecisionReason"]
 
     # ------------------------------------------------------------- the cursor
-    def _where(self) -> tuple[float, float] | None:
-        at = self._question("get_agent_cursor_state", session=self.agent).get("position")
+    def _hand(self, who: helpers.Helper | None) -> _Hand:
+        """A subagent gets a small cursor of its own, and a place of its own at the driver. The ones that
+        are long done are put away."""
+        now = time.monotonic()
+        for key, old in list(self._helpers.items()):
+            if now - old.used > PUT_AWAY_S and (who is None or key != who.id):
+                self._put_away(self._helpers.pop(key))
+        if who is None:
+            return _Hand(self.agent, self.pointer)
+        hand = self._helpers.get(who.id)
+        if hand is None:
+            pointer = self._new_pointer(who.name) if self.own_cursor and self._new_pointer else None
+            hand = _Hand(f"{self.agent}-{next(self._helpers_seen)}", pointer or self.pointer)
+            self._helpers[who.id] = hand
+        hand.used = now
+        return hand
+
+    def _put_away(self, hand: _Hand) -> None:
+        if hand.pointer is not None and hand.pointer is not self.pointer:
+            hand.pointer.close()
+
+    def close(self) -> None:
+        for hand in list(self._helpers.values()):
+            self._put_away(hand)
+        if self.pointer is not None:
+            self.pointer.close()
+
+    def _where(self, session: str) -> tuple[float, float] | None:
+        at = self._question("get_agent_cursor_state", session=session).get("position")
         return (at["x"], at["y"]) if isinstance(at, dict) and "x" in at and "y" in at else None
 
-    def _follow(self, done: threading.Event, press: bool, moves: bool) -> None:
+    def _follow(self, hand: _Hand, done: threading.Event, press: bool, moves: bool) -> None:
         """Take the cursor along to where the driver works, for as long as it does."""
         if not moves:
-            self.pointer.stay()
+            hand.pointer.stay()
             return
         last = None
         while True:
             over = done.wait(POLL_S)
-            at = self._where()
+            at = self._where(hand.session)
             if at and (at != last):
-                self.pointer.move(*at)
+                hand.pointer.move(*at)
                 if press:
-                    self.pointer.press()
+                    hand.pointer.press()
                 last = at
             if over:
                 break
@@ -276,12 +324,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Cua Driver could not be started: {e}", file=sys.stderr)
         return 1
     pointer = Pointer(a.name, a.color)
+
+    def small(name: str) -> Pointer | None:
+        p = Pointer(name, a.color, SMALL)
+        return p if p.start() else None
+
     gate = Gate(driver, sys.stdout.buffer, pointer if pointer.start() else None, agent=a.agent, mode=a.mode,
-                timeout=a.timeout, real_mouse=a.real_mouse)
+                timeout=a.timeout, real_mouse=a.real_mouse, new_pointer=small)
     try:
         gate.run(sys.stdin.buffer)
     finally:
-        pointer.close()
+        gate.close()
         kill_tree(driver)
     os._exit(0)  # a thread can still be waiting for your answer
 

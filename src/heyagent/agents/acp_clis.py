@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import time
+from pathlib import Path
+from typing import Any
 
 from heyagent import paths
 from heyagent.agents.acp import AcpAgent
@@ -40,6 +44,31 @@ class CopilotAgent(LocalAcpAgent):
         url, key, name = self.server()
         return {"COPILOT_PROVIDER_BASE_URL": url, "COPILOT_PROVIDER_API_KEY": key, "COPILOT_PROVIDER_TYPE": "openai",
                 "COPILOT_MODEL": name} if url else {}
+
+    def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | None:
+        if obj.get("sessionUpdate") == "tool_call" and obj.get("toolCallId"):
+            about = (obj.get("_meta") or {}).get("github.com/copilot") or {}
+            self.saw_call(str(obj["toolCallId"]), str(about.get("agentId") or ""))
+        return super().parse_line(obj, state)
+
+    def helper_name(self, helper: str) -> str:
+        """Over the protocol a subagent is only a number. What it is called is in the session's own file."""
+        conn = self._conn
+        home = Path(os.environ.get("COPILOT_HOME") or "~/.copilot").expanduser()
+        file = home / "session-state" / (conn.session if conn else "") / "events.jsonl"
+        for wait in (0.0, 0.15, 0.3):  # it may still have to write that
+            time.sleep(wait)
+            try:
+                with file.open(encoding="utf-8") as f:
+                    for line in f:
+                        if '"subagent.started"' in line and helper in line:
+                            event = json.loads(line)
+                            if event.get("type") == "subagent.started" and event.get("agentId") == helper:
+                                about = event.get("data") or {}
+                                return str(about.get("agentDisplayName") or about.get("agentDescription") or "")
+            except (OSError, ValueError, AttributeError):
+                continue
+        return ""
 
 
 class QwenAgent(LocalAcpAgent):

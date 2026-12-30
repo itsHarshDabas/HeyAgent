@@ -108,6 +108,8 @@ class Agent(ABC):
         self._sessions_started = 0
         self.picked = str(cfg.get("picked_model") or "")  # chosen in HeyAgent; wins over the config file
         self.chosen_permission = self._first_permission()
+        self._calls: dict[str, str] = {}  # call on the screen -> the subagent that made it, or ""
+        self._calls_changed = threading.Condition()
 
     # Models ---------------------------------------------------------------------
     @property
@@ -226,6 +228,24 @@ class Agent(ABC):
         """The command of its server for the screen. It asks you itself, by the permission you picked."""
         return computer.gate(self.cfg.get("computer_use"), agent=self.name, name=self.label, color=self.color,
                              mode=self.permission, timeout=float(self.cfg.get("approval_timeout", 90)))
+
+    def saw_call(self, call: str, helper: str) -> None:
+        """The agent told about a call of its own or, with `helper`, of a subagent."""
+        with self._calls_changed:
+            self._calls[call] = helper
+            while len(self._calls) > 200:
+                del self._calls[next(iter(self._calls))]
+            self._calls_changed.notify_all()
+
+    def whose_call(self, call: str, wait: float = 1.0) -> dict[str, str] | None:
+        """The subagent that made a call, or None. The call can be faster than what is told about it."""
+        with self._calls_changed:
+            self._calls_changed.wait_for(lambda: call in self._calls, wait)
+            helper = self._calls.get(call)
+        return {"id": helper, "name": self.helper_name(helper)} if helper else None
+
+    def helper_name(self, helper: str) -> str:
+        return ""
 
     # Sessions -------------------------------------------------------------------
     @property

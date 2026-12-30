@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -18,7 +19,7 @@ from heyagent.agents import build_agents
 from heyagent.agents.acp import AcpAgent
 from heyagent.bubble.model import TYPE_COLORS
 from heyagent.config import DEFAULTS, deep_merge
-from heyagent.cursor import art, gate
+from heyagent.cursor import art, gate, helpers
 from heyagent.cursor.motion import FADE_S, GLIDE_S, STAYS_S, Motion
 from heyagent.permissions import APPROVE_ALL, ASK, READ_ONLY
 from heyagent.sessions import SessionStore
@@ -250,6 +251,121 @@ def test_a_driver_that_is_gone_is_an_error_only_while_the_agent_is_there(agent, 
     late._calls.put(None)
     late._work()
     assert codes == ended
+
+
+def test_each_subagent_has_a_small_cursor_of_its_own(agent):
+    small = {}
+
+    def new_pointer(name):
+        small[name] = FakePointer()
+        return small[name]
+
+    a = agent(mode=APPROVE_ALL, new_pointer=new_pointer)
+    for helper, x in (({"id": "s1", "name": "Tester"}, 1), ({"id": "s2", "name": "Writer"}, 2), (None, 3),
+                      ({"id": "s1", "name": "Tester"}, 4)):
+        assert a.tool("click", pid=1, x=x, y=0, **({computer.HELPER: helper} if helper else {})) == "click done"
+    a.tool("list_windows")  # so that the last one is over
+    assert [args["session"] for tool, args in a.driven() if tool == "click"] == ["codex-1", "codex-2", "codex", "codex-1"]
+    assert all(computer.HELPER not in args for _, args in a.driven())
+    assert small["Tester"].did == [(101, 200), "press", (104, 200), "press"]
+    assert small["Writer"].did == [(102, 200), "press"]
+    assert [d for d in a.pointer.did if d != "stay"] == [(103, 200), "press"]
+
+
+def test_a_subagent_that_is_long_done_is_put_away(agent, monkeypatch):
+    closed = []
+
+    def new_pointer(name):
+        p = FakePointer()
+        p.close = lambda: closed.append(name)
+        return p
+
+    a = agent(mode=APPROVE_ALL, new_pointer=new_pointer)
+    a.tool("click", pid=1, x=1, y=0, **{computer.HELPER: {"id": "s1", "name": "Tester"}})
+    a.tool("click", pid=1, x=1, y=0)
+    assert closed == []
+    monkeypatch.setattr(gate, "PUT_AWAY_S", -1)
+    a.tool("click", pid=1, x=1, y=0)
+    a.tool("list_windows")
+    assert closed == ["Tester"]
+
+
+def test_whose_call_it_is(tmp_path, monkeypatch):
+    def whose(meta=None, added=None, said=None):
+        return helpers.whose({"_meta": meta} if meta is not None else {}, added, {"7": said}.get)
+
+    assert whose() is None and whose({"progressToken": 1}) is None
+    assert whose(added={"id": "a", "name": " Test\nthe  login "}) == ("a", "Test the login")
+    assert whose({"claudecode/toolUseId": "7"}, said={"id": "h", "name": ""}) == ("h", helpers.UNNAMED)
+    assert whose({"com.github.copilot/toolCallId": "7"}) is None
+    long = whose(added={"id": "a", "name": "Write the release notes for version two"}).name
+    assert long == "Write the release notes…"
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    day = tmp_path / "sessions" / "2026" / "12" / "30"
+    day.mkdir(parents=True)
+    (day / "rollout-2026-12-30T02-03-00-01a2-c4af.jsonl").write_text(
+        json.dumps({"type": "session_meta", "payload": {"agent_nickname": "Rawls"}}) + "\n")
+    turn = {"session_id": "0", "thread_id": "01a2-c4af", "thread_source": "subagent"}
+    assert whose({"x-codex-turn-metadata": turn}) == ("01a2-c4af", "Rawls")
+    assert whose({"x-codex-turn-metadata": {**turn, "thread_source": "user"}}) is None
+    assert whose({"x-codex-turn-metadata": {**turn, "thread_id": "../x"}}).name == helpers.UNNAMED
+
+
+def test_claude_and_copilot_tell_the_daemon(tmp_path, monkeypatch):
+    agents = _agents(tmp_path)
+    claude, state = agents["claude"], {"activity": lambda _s: None, "spoken": []}
+
+    def says(name, id_, parent=None, **inp):
+        claude.parse_line({"type": "assistant", "parent_tool_use_id": parent,
+                           "message": {"content": [{"type": "tool_use", "id": id_, "name": name, "input": inp}]}}, state)
+
+    says("Agent", "t1", description="Test the login page", subagent_type="general-purpose")
+    says("mcp__cua__click", "t2", parent="t1")
+    says("mcp__cua__click", "t3")
+    assert claude.whose_call("t2") == {"id": "t1", "name": "Test the login page"}
+    assert claude.whose_call("t3") is None and claude.whose_call("t9", wait=0) is None
+    threading.Timer(0.1, says, ("mcp__cua__click", "t4", "t1")).start()  # the call itself came first
+    assert claude.whose_call("t4", wait=5)["id"] == "t1"
+
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    copilot, state = agents["copilot"], {"activity": lambda _s: None, "spoken": []}
+    copilot._conn = SimpleNamespace(session="s")
+    events = tmp_path / "copilot" / "session-state" / "s" / "events.jsonl"
+    events.parent.mkdir(parents=True)
+    events.write_text("\n".join(json.dumps({"type": "subagent.started", "agentId": i, "data": {"agentDisplayName": n}})
+                                for i, n in (("a1", "writer"), ("a2", "tester"))))
+    copilot.parse_line({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "cua-click",
+                        "_meta": {"github.com/copilot": {"agentId": "a2"}}}, state)
+    assert copilot.whose_call("c1") == {"id": "a2", "name": "tester"}
+
+
+def test_the_gate_asks_the_daemon(tmp_path, monkeypatch):
+    from heyagent.control import ControlServer
+    from heyagent.events import EventBus
+
+    monkeypatch.setenv("HEYAGENT_HOME", str(tmp_path))
+    assert helpers.ask_daemon("claude", "t2") is None  # it isn't running
+    bus = EventBus()
+
+    def command(cmd):
+        assert (cmd["cmd"], cmd["agent"], cmd["call"]) == ("whose_call", "claude", "t2")
+        bus.emit("whose_call", id="another", helper={"id": "x", "name": "x"})
+        bus.emit("whose_call", id=cmd["id"], helper={"id": "t1", "name": "Tester"})
+
+    server = ControlServer(bus, command, dict)
+    server.start()
+    try:
+        assert helpers.ask_daemon("claude", "t2") == {"id": "t1", "name": "Tester"}
+    finally:
+        server.close()
+
+
+def test_opencode_gets_the_plugin_next_to_yours(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"plugin": ["mine"]}')
+    config = json.loads(_agents(tmp_path)["opencode"].extra_env()["OPENCODE_CONFIG_CONTENT"])
+    assert config["plugin"][0] == "mine" and config["plugin"][1].startswith("file:///")
+    assert config["plugin"][1].endswith("/opencode-helpers.js")
 
 
 def test_the_whole_program_runs(tmp_path):

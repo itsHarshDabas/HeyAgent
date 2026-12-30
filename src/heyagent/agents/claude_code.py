@@ -36,6 +36,10 @@ class ClaudeCodeAgent(CliAgent):
     _warned_old = False
     _say_default = False
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._helpers: dict[str, str] = {}  # the call that started a subagent -> its name
+
     def own_rules(self) -> bool:
         return super().own_rules() or self._own_settings("permissions", "defaultMode") in (
             "acceptEdits", "auto", "bypassPermissions", "dontAsk")
@@ -171,6 +175,17 @@ class ClaudeCodeAgent(CliAgent):
             f.write_text(text, encoding="utf-8")
         return f
 
+    def _note_call(self, call: dict[str, Any], helper: str) -> None:
+        inp = call.get("input") if isinstance(call.get("input"), dict) else {}
+        if computer.is_computer_tool(str(call.get("name"))):
+            self.saw_call(str(call.get("id")), helper)
+        elif call.get("name") in ("Agent", "Task"):
+            self._helpers[str(call.get("id"))] = str(
+                inp.get("name") or inp.get("description") or inp.get("subagent_type") or "")
+
+    def helper_name(self, helper: str) -> str:
+        return self._helpers.get(helper, "")
+
     def parse_line(self, obj: dict[str, Any], state: dict[str, Any]) -> str | list[str] | None:
         kind = obj.get("type")
         if obj.get("session_id"):
@@ -198,6 +213,7 @@ class ClaudeCodeAgent(CliAgent):
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     state["activity"](describe_tool(b.get("name", ""), b.get("input")))
+                    self._note_call(b, str(obj.get("parent_tool_use_id") or ""))
             if obj.get("parent_tool_use_id") or (obj.get("message") or {}).get("id") in state.get("streamed", ()):
                 return None  # a helper of Claude's, or text that already came in pieces
             texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]

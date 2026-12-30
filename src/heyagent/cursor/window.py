@@ -16,6 +16,7 @@ from heyagent.cursor import art
 from heyagent.cursor.motion import Look, Motion
 
 SIZE = 46  # of the arrow, on a screen at 100%
+SMALL = 0.68  # how big a subagent's is, next to that
 FAST_S, SLOW_S = 1 / 60, 0.05
 
 WS_POPUP = 0x80000000
@@ -27,8 +28,8 @@ SWP_KEEP = 0x1 | 0x2 | 0x10  # NOSIZE, NOMOVE, NOACTIVATE
 class Pointer:
     """One agent's cursor, on a thread of its own. What goes wrong here never reaches the agent."""
 
-    def __init__(self, name: str, color: str) -> None:
-        self.name, self.color = name, color
+    def __init__(self, name: str, color: str, size: float = 1.0) -> None:
+        self.name, self.color, self.size = name, color, size
         self.error: Exception | None = None
         self._todo: queue.SimpleQueue[tuple[Any, ...]] = queue.SimpleQueue()
         self._ready = threading.Event()
@@ -59,7 +60,7 @@ class Pointer:
     # ------------------------------------------------------------- its thread
     def _run(self) -> None:
         try:
-            screen = _Screen(self.name, self.color)
+            screen = _Screen(self.name, self.color, self.size)
         except Exception as e:
             self.error = e
             return
@@ -89,7 +90,7 @@ class Pointer:
 
 
 class _Screen:
-    def __init__(self, name: str, color: str) -> None:
+    def __init__(self, name: str, color: str, size: float) -> None:
         import ctypes
         from ctypes import wintypes as w
 
@@ -144,8 +145,8 @@ class _Screen:
         except (OSError, AttributeError):
             self._get_dpi = None
 
-        self.name, self.color = name, color
-        self._scale = 0.0
+        self.name, self.color, self.size = name, color, size
+        self._scale = self._unit = 0.0  # of the screen, and of the cursor on it
         self._bitmap = self._old = None
         self._drawn: tuple[Any, ...] | None = None
         self._visible = False
@@ -215,14 +216,16 @@ class _Screen:
 
     def _resize(self, scale: float) -> None:
         self._scale = scale
-        side = round(SIZE * scale)
+        self._unit = unit_scale = scale * self.size
+        side = round(SIZE * unit_scale)
         self._arrows = {eyes: art.draw(self.color, side, eyes) for eyes in (art.OPEN, art.BLINK, art.HAPPY)}
-        self._tag = art.name_tag(self.color, self._letters(self.name, round(12 * scale)), scale)
+        self._tag = art.name_tag(self.color, self._letters(self.name, round((12 if self.size == 1 else 11) * scale)),
+                                 scale if self.size == 1 else scale * 0.8)
         unit = side / art.SIZE
-        self._room = round(24 * scale)  # for the circle, left of and above the tip
+        self._room = round(24 * unit_scale)  # for the circle, left of and above the tip
         self._arrow_at = tuple(round(self._room - (t + art.MARGIN) * unit) for t in art.TIP)
-        self._tag_at = (self._room + round(26 * scale), self._room + round(44 * scale))
-        width = max(self._tag_at[0] + self._tag.shape[1], self._room + round(70 * scale)) + 2
+        self._tag_at = (self._room + round(26 * unit_scale), self._room + round(44 * unit_scale))
+        width = max(self._tag_at[0] + self._tag.shape[1], self._room + round(70 * unit_scale)) + 2
         height = self._tag_at[1] + self._tag.shape[0] + 2
         self._drop_bitmap()
         self._bitmap, self._pixels = self._dib(self._dc, width, height)
@@ -233,7 +236,7 @@ class _Screen:
         canvas = np.zeros((*self._pixels.shape[:2], 4))
         if look.ring is not None:
             art.ring(self.color, canvas, (self._room, self._room), self._room * (0.25 + 0.65 * look.ring),
-                     3.2 * self._scale, 0.9 * (1 - look.ring))
+                     3.2 * self._unit, 0.9 * (1 - look.ring))
         art.paste(canvas, self._tag, *self._tag_at)
         art.paste(canvas, self._arrows[look.eyes], *self._arrow_at)
         self._pixels[:] = np.clip(canvas[..., [2, 1, 0, 3]] * 255 + 0.5, 0, 255).astype(np.uint8)

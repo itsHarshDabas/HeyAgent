@@ -388,6 +388,8 @@ class Engine:
                     self.speaker.voice = voice
                 self.bus.emit("log", message=f"{self.agents[agent].label} now speaks as {voice}")
                 self.bus.emit("snapshot", **self.snapshot())
+        elif c == "whose_call":  # it may have to wait until the agent has told about that call
+            threading.Thread(target=self._whose_call, daemon=True, name=c, args=(cmd,)).start()
         elif c in ("models", "set_model"):
             if agent in self.agents:
                 # Asking a CLI what it offers takes seconds, which the microphone can't wait for.
@@ -517,6 +519,12 @@ class Engine:
             self._on_utterance(audio)
         except Exception as e:
             self.bus.emit("error", message=f"Speech recognition failed: {e}")
+
+    def _whose_call(self, cmd: dict[str, Any]) -> None:
+        """For the gate of an agent: which of its subagents made a call."""
+        agent = self.agents.get(str(cmd.get("agent")))
+        found = agent.whose_call(str(cmd.get("call"))) if agent else None
+        self.bus.emit("whose_call", id=cmd.get("id"), helper=found)
 
     # ------------------------------------------------------------- approvals
     def _approval_request(self, req: dict[str, Any]) -> None:
