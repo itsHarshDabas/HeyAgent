@@ -39,6 +39,8 @@ The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). 
 
 **Upgrading:** run the same `pip install -U hey-agent`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
 
+The voices, speech recognition and the floating bubble all come with it, about 200 MB to download. The old `hey-agent[local,bubble]` still works and gives you the same.
+
 Then just say **"Hey Claude, what's in this folder?"**
 
 The first run downloads the speech models once (Whisper `small.en`, about 250 MB, and Kokoro, about 350 MB) into your HeyAgent folder (`%APPDATA%\HeyAgent` on Windows, `~/.config/heyagent` on Linux, `~/Library/Application Support/HeyAgent` on macOS).
@@ -268,7 +270,7 @@ prev_agent_key = "ctrl+alt+shift+h"
 size = 60
 ```
 
-The keys need both Ctrl and Alt, so they don't fire while you type. Windows needs nothing extra for them; on macOS, allow your terminal (or Python) under Privacy & Security > Accessibility the first time. On Linux they need X11; on Wayland, scroll on the bubble instead. To open it at login on Windows, add a second startup shortcut with `pythonw -m heyagent bubble`.
+The keys need both Ctrl and Alt, so they don't fire while you type. Windows needs nothing extra for them; on macOS, allow your terminal (or Python) under Privacy & Security > Accessibility the first time. On Linux they need X11 and `pip install "hey-agent[bubble]"`; on Wayland, scroll on the bubble instead. To open it at login on Windows, add a second startup shortcut with `pythonw -m heyagent bubble`.
 
 ## The icon next to the clock (Windows)
 
