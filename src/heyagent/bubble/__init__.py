@@ -11,7 +11,7 @@ from typing import Any
 
 from heyagent import paths
 
-INSTALL_HINT = 'The bubble needs Qt. Install it with:  pip install "hey-agent[bubble]"'
+INSTALL_HINT = "The bubble needs Qt. Install it with:  pip install -U hey-agent"
 ALREADY_OPEN = "The bubble is already open. Right-click it to close it, or press Ctrl+B in the HeyAgent window."
 OPEN_S = 20.0  # the first start after an install is slow on Windows, where the virus scanner reads all of Qt
 CLOSE_S = 5.0

@@ -29,15 +29,15 @@
 You need Python 3.10+ and at least one agent CLI installed and logged in ([the list](#agents-it-works-with)).
 
 ```powershell
-pip install -U "hey-agent[local]"
+pip install -U hey-agent
 heyagent init      # writes a starter config you can tweak
 heyagent doctor    # checks your mic, speakers, speech models and agent CLIs
 heyagent           # starts HeyAgent in the background and opens the TUI
 ```
 
-The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. To try the latest unreleased code: `pip install -U "hey-agent[local] @ git+https://github.com/itsHarshDabas/HeyAgent"`.
+The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. To try the latest unreleased code: `pip install -U "hey-agent @ git+https://github.com/itsHarshDabas/HeyAgent"`.
 
-**Upgrading:** run the same `pip install -U "hey-agent[local]"`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
+**Upgrading:** run the same `pip install -U hey-agent`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
 
 Then just say **"Hey Claude, what's in this folder?"**
 
@@ -244,7 +244,6 @@ A small round bubble that floats at the top of your screen, on top of every app,
 ![The floating bubble](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/bubble.png)
 
 ```
-pip install -U "hey-agent[bubble]"
 heyagent bubble --detach
 ```
 
@@ -579,7 +578,7 @@ src/heyagent/
 Development:
 
 ```bash
-pip install -e ".[local,dev]"
+pip install -e ".[dev]"
 pytest
 ```
 

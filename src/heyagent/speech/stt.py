@@ -70,7 +70,7 @@ class FasterWhisperSTT(STT):
             try:
                 self._model = _load_whisper(self.model_name, device=self.device, compute_type=self.compute_type)
             except ImportError as e:
-                raise RuntimeError("faster-whisper is not installed: pip install 'hey-agent[local]'") from e
+                raise RuntimeError("faster-whisper is not installed: pip install -U hey-agent") from e
             self._last_used = time.monotonic()
         return self._model
 

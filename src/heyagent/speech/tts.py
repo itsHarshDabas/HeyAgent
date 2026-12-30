@@ -173,7 +173,7 @@ class KokoroTTS(TTS):
             try:
                 from kokoro_onnx import Kokoro
             except ImportError as e:
-                raise RuntimeError("Kokoro is not installed: pip install 'hey-agent[local]'") from e
+                raise RuntimeError("Kokoro is not installed: pip install -U hey-agent") from e
             model, voices = self.ensure_files()
             self._kokoro = Kokoro(str(model), str(voices))
             self._session = _wrap_kokoro_session(self._kokoro)
@@ -319,8 +319,8 @@ def build_tts(cfg: dict[str, Any], log=print) -> TTS:
             import kokoro_onnx  # noqa: F401
         except ImportError:
             if t.get("backend") != "auto":
-                raise RuntimeError("Kokoro is not installed: pip install 'hey-agent[local]'")
-            log("Kokoro not installed; falling back to the system voice. pip install 'hey-agent[local]' for natural voices.")
+                raise RuntimeError("Kokoro is not installed: pip install -U hey-agent")
+            log("Kokoro not installed; falling back to the system voice. pip install -U hey-agent for natural voices.")
             return SystemTTS(t.get("system_rate", 185), t.get("system_voice", ""))
         return KokoroTTS(t.get("voice", "af_heart"), float(t.get("speed", 1.0)),
                          t.get("kokoro_model", "full"), t.get("kokoro_dir", ""), log)

@@ -529,7 +529,7 @@ def test_toggle_says_why_no_bubble_opened(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="didn't open. "):
         bubble.toggle()
     monkeypatch.setattr(bubble, "available", lambda: False)
-    with pytest.raises(RuntimeError, match="hey-agent\\[bubble\\]"):
+    with pytest.raises(RuntimeError, match="pip install -U hey-agent"):
         bubble.toggle()
 
 
