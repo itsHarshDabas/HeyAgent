@@ -37,6 +37,8 @@ def computer_settings(agent: CliAgent) -> list[str]:
     command, *args = agent.computer_gate()
     server = f"mcp_servers.{computer.SERVER}"
     env = computer.env(agent.cfg.get("computer_use"))
+    if os.environ.get("CODEX_HOME"):  # Codex doesn't pass it on, and the names of its subagents are in there
+        env = {"CODEX_HOME": os.environ["CODEX_HOME"], **env}
     rows = {"command": _toml(command), "args": f"[{','.join(map(_toml, args))}]",
             "default_tools_approval_mode": _toml("approve"), "tool_timeout_sec": "600",
             **{f"env.{k}": _toml(v) for k, v in env.items()}}

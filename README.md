@@ -492,6 +492,10 @@ HeyAgent can let your agents read what's on your screen and work your apps, each
 own color: orange for Claude, green for Codex, blue for Gemini and so on. Your real mouse stays yours. Ask "Hey
 Claude, what does the error in that dialog say?" or "Hey Codex, open Notepad and write my standup notes".
 
+When Claude, Codex, Copilot, OpenCode or Kilo splits the work over **subagents**, each of them gets a smaller cursor
+with its own name, in the color of its agent. The other agents don't say which subagent makes a click, so there
+the subagents share the agent's cursor. They take turns, because there is only one screen.
+
 ![Claude's and Codex's own cursors at work](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/cursors.png)
 
 It works through [Cua Driver](https://github.com/trycua/cua) (free, open source, MIT) and is **off by default**. To

@@ -406,10 +406,12 @@ def _show_cursors(cfg, seconds: float = 8.0) -> int:
     import time
 
     from heyagent.agents import build_agents
-    from heyagent.cursor.window import Pointer
+    from heyagent.cursor.window import SMALL, Pointer
     from heyagent.sessions import SessionStore
 
-    shown = [Pointer(a.label, a.color) for a in build_agents(cfg, SessionStore()).values() if a.takes_computer]
+    agents = [a for a in build_agents(cfg, SessionStore()).values() if a.takes_computer]
+    shown = [Pointer(a.label, a.color) for a in agents]
+    shown += [Pointer("a subagent", a.color, SMALL) for a in agents[:1]]
     if not all([p.start() for p in shown]):
         problem = next((p.error for p in shown if p.error), None)
         print(f"The cursors can't be shown: {problem}" if problem else

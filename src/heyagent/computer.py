@@ -28,6 +28,7 @@ from heyagent import paths
 SERVER = "cua"
 TOOL_PREFIX = f"mcp__{SERVER}__"
 
+HELPER = "heyagent_helper"  # which subagent makes a call, added to its input by our plugin
 GATED = "HEYAGENT_COMPUTER_GATE"  # set for an agent whose server is ours, which asks by itself
 
 READ, ACT, TAKEOVER = "read", "act", "takeover"

@@ -7,7 +7,7 @@ import os
 import re
 from typing import Any
 
-from heyagent import computer
+from heyagent import computer, paths
 from heyagent.agents.acp import AcpAgent
 from heyagent.agents.activity import describe_tool
 from heyagent.agents.base import CliAgent
@@ -26,6 +26,36 @@ RULES = {
 }
 # An agent of our own, because the rules of the one you use would be added after ours.
 AGENT = {ASK: "heyagent-ask", READ_ONLY: "heyagent-read-only"}
+
+
+# OpenCode doesn't tell a server which subagent makes a call, but it does tell its plugins. A subagent works in a
+# session of its own, under the one that started it.
+PLUGIN = """// Written by HeyAgent, which uses it to give every subagent a cursor of its own.
+const known = new Map()
+export const HeyAgentHelpers = async ({ client }) => ({
+  "tool.execute.before": async (input, output) => {
+    if (!input.tool.startsWith("%s_") || !output.args || typeof output.args !== "object") return
+    delete output.args.%s
+    try {
+      if (!known.has(input.sessionID)) {
+        const session = (await client.session.get({ path: { id: input.sessionID } })).data
+        if (!session) return
+        const name = (session.title || session.agent || "").replace(/ \\(@.* subagent\\)$/, "")
+        known.set(input.sessionID, session.parentID ? { id: input.sessionID, name } : null)
+      }
+      const helper = known.get(input.sessionID)
+      if (helper) output.args.%s = helper
+    } catch {}
+  },
+})
+""" % (computer.SERVER, computer.HELPER, computer.HELPER)
+
+
+def _plugin() -> str:
+    f = paths.data_dir() / "opencode-helpers.js"
+    if not f.exists() or f.read_text(encoding="utf-8") != PLUGIN:
+        f.write_text(PLUGIN, encoding="utf-8")
+    return f.resolve().as_uri()
 
 
 class _Settings:
@@ -57,6 +87,8 @@ class _Settings:
             config.setdefault("mcp", {})[computer.SERVER] = {
                 "type": "local", "command": self.computer_gate(), "enabled": True, "timeout": 600_000,  # type: ignore[attr-defined]
                 "environment": computer.env(self.cfg.get("computer_use"))}  # type: ignore[attr-defined]
+            plugins = config.get("plugin")
+            config["plugin"] = [*(plugins if isinstance(plugins, list) else []), _plugin()]
             rules = {**rules, f"{computer.SERVER}_*": "allow"} if rules else None
         if rules:
             config.setdefault("agent", {})[AGENT[mode]] = {"mode": "primary", "permission": rules}
