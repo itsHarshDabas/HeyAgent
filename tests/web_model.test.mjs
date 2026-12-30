@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 // Without a package.json, Node would not read model.js as a module.
 const source = readFileSync(new URL("../src/heyagent/web/static/model.js", import.meta.url), "utf8");
-const { asDone, asRequest, Call, modelGroups, voiceName, wakePhrase } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { asDone, asRequest, Call, modelGroups, pluginRow, voiceName, wakePhrase } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 const AGENTS = [
   { name: "claude", type: "claude-code", label: "Claude Code", wake_words: ["claude"], voice: "af_heart" },
@@ -150,4 +150,14 @@ test("the models to pick from", () => {
   assert.deepEqual(ids(""), [["", [""]], ["Ollama", ["ollama:qwen3.5:9b"]], ["Claude Code", ["opus"]]]);
   assert.deepEqual(ids("OLL 9b"), [["Ollama", ["ollama:qwen3.5:9b"]]]);
   assert.deepEqual(ids("nothing like it"), []);
+});
+
+test("a plugin offers what can be done with it now", () => {
+  const acts = (p) => pluginRow(p).actions.map((a) => a.act);
+  assert.deepEqual(acts({ state: "available" }), ["install"]);
+  assert.deepEqual(acts({ state: "installed", ours: true, version: "0.2.0" }), ["open", "install", "remove"]);
+  assert.deepEqual(acts({ state: "installed", ours: false }), ["open"]); // for another Python: hands off
+  assert.deepEqual(acts({ state: "installing" }), []);
+  assert.deepEqual(acts({ state: "soon" }), []);
+  assert.equal(pluginRow({ state: "installed", version: "0.2.0" }).status, "Installed, 0.2.0");
 });

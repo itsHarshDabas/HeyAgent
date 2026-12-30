@@ -684,6 +684,7 @@ class KeyBar(Horizontal):
         ("^N", "New session", "new_session", {"idle", "listening", "muted"}),
         ("F3", "Model", "models", None),
         ("F4", "Permission", "permission", None),
+        ("F5", "Add plugin", "plugins", None),
         ("^O", "Voices", "voices", None),
         ("^↑↓", "Switch", "next_agent", {"idle", "listening", "muted"}),
         ("^B", "Bubble", "bubble", None),

@@ -3,7 +3,7 @@
 import { Bubble } from "/bubble.js";
 import { Chat, chip, el, icon } from "/chat.js";
 import { Link } from "/link.js";
-import { asRequest, Call, modelGroups, now, voiceName, wakePhrase } from "/model.js";
+import { asRequest, Call, modelGroups, now, pluginRow, voiceName, wakePhrase } from "/model.js";
 
 const $ = (id) => document.getElementById(id);
 const ARMED_AFTER_S = 0.7; // a question that pops up while you press keys doesn't take them at once
@@ -31,6 +31,7 @@ const link = new Link({
     call.apply(ev);
     if (ev.type === "level") return;
     if (ev.type === "models") return showModels(ev);
+    if (ev.type === "plugins") return showPlugins(ev);
     chat.apply(ev);
     if (ev.type === "sleep" && !ev.replay) bubble.pop();
     if (ev.type === "snapshot" || ev.type === "state") showAgents();
@@ -440,6 +441,37 @@ function openPermissions() {
   $("permission-list").querySelector('[aria-pressed="true"]')?.focus();
 }
 
+// ------------------------------------------------------------------ plugins
+$("open-plugins").onclick = openPlugins;
+async function openPlugins() {
+  if (!(await send({ cmd: "plugins" })) || document.querySelector("dialog[open]")) return;
+  $("plugin-note").textContent = "";
+  $("plugins").showModal();
+}
+function showPlugins(ev) {
+  if (ev.note && $("plugins").open) $("plugin-note").textContent = ev.failed ? "" : ev.note; // why it failed is in the list
+  else if (ev.note) toast(ev.note);
+  const list = $("plugin-list");
+  const at = document.activeElement?.dataset.act; // the list is made again while you may be on a button
+  list.replaceChildren(
+    ...ev.plugins.map((p) => {
+      const { status, actions } = pluginRow(p);
+      const buttons = actions.map(({ label, act, main }) => {
+        const b = el("button", { type: "button", className: main ? "solid" : "quiet", textContent: label });
+        b.dataset.act = `${act} ${p.id}`;
+        b.setAttribute("aria-label", `${label} ${p.label}`);
+        b.onclick = () => send({ cmd: "plugin", do: act, id: p.id });
+        return b;
+      });
+      const words = el("div", {}, el("b", { textContent: p.label }), el("em", { textContent: status }), el("p", { textContent: p.about }));
+      if (p.first) words.append(el("p", { className: "next", textContent: `${p.first}. ` }, ...(p.link ? [el("a", { href: p.link, target: "_blank", rel: "noreferrer", textContent: "How it works" })] : [])));
+      if (p.error) words.append(el("p", { className: "error", textContent: p.error }));
+      return el("li", {}, words, el("div", { className: "acts" }, ...buttons));
+    }),
+  );
+  if (at) list.querySelector(`[data-act="${at}"]`)?.focus();
+}
+
 // ------------------------------------------------------------------ help
 const SAY = () => [
   [`“${wakePhrase(call.agent())}, run the tests”`, "starts a call"],
@@ -458,6 +490,7 @@ const KEYS = [
   ["S", "switch the model"],
   ["P", "change what it may do"],
   ["V", "pick a voice"],
+  ["+", "add a plugin"],
   ["/", "write a message"],
   ["Y  A  N", "allow, always, deny"],
 ];
@@ -513,6 +546,7 @@ addEventListener("keydown", (e) => {
   else if (key === "v") openVoices();
   else if (key === "s") openModels();
   else if (key === "p") openPermissions();
+  else if (key === "+") openPlugins();
   else if (key === "/") box.focus();
   else if (key === "?") openHelp();
   else if (/^[1-9]$/.test(key)) call.agents[key - 1] && pick(call.agents[key - 1].name);

@@ -73,6 +73,18 @@ export function modelGroups(models, search, label) {
   return [...groups].map(([title, found]) => ({ title, models: found }));
 }
 
+/** How a plugin is doing and what can be done with it, the main thing first. */
+export function pluginRow(p) {
+  const status = { soon: "Coming soon", available: "", installed: p.version ? `Installed, ${p.version}` : "Installed" }[p.state] ?? (p.state === "removing" ? "Removing…" : "Installing…");
+  const actions = [];
+  if (p.state === "available") actions.push({ label: "Install", act: "install", main: true });
+  if (p.state === "installed") {
+    actions.push({ label: "Open", act: "open", main: true });
+    if (p.ours) actions.push({ label: "Update", act: "install" }, { label: "Remove", act: "remove" });
+  }
+  return { status, actions };
+}
+
 export function wakePhrase(info) {
   const word = (info.wake_words ?? [])[0] ?? info.name ?? "agent";
   return "Hey " + word.replace(/(^|\s)\S/g, (c) => c.toUpperCase());

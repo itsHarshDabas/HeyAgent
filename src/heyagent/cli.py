@@ -339,6 +339,40 @@ def cmd_permissions(args) -> int:
     return 0
 
 
+def cmd_plugins(args) -> int:
+    """Our other tools: what there is, and installing, opening or removing one."""
+    import subprocess
+
+    from heyagent.plugins import PLUGINS, Plugins, command, find
+
+    plugins = Plugins()
+    if args.do == "list":
+        for r in plugins.rows():
+            state = {"soon": "coming soon", "available": "not installed"}.get(
+                r["state"], f"installed {r['version']}".rstrip())
+            print(f"  {r['id']:<10} {state:<16} {r['about']}")
+        print("\nInstall one with `heyagent plugins add heyremote`, then `heyagent plugins open heyremote`. "
+              "`remove` takes it off again.")
+        return 0
+    if not args.name:
+        print(f"Say which one: {', '.join(p.id for p in PLUGINS)}")
+        return 2
+    plugin = find(args.name)
+    if args.do == "remove":
+        print(plugins.remove(plugin.id))
+    elif args.do == "open":
+        start = command(plugin)
+        if not start:
+            raise RuntimeError(f"{plugin.label} isn't installed yet")
+        return subprocess.call(start)  # right here: this is a terminal already
+    else:
+        if plugin.package:
+            print(f"Installing {plugin.label}...", flush=True)
+        print(plugins.install(plugin.id))
+        print(f"Open it with `heyagent plugins open {plugin.id}`. {plugin.first}.")
+    return 0
+
+
 INSTALL_DRIVER = ("irm https://cua.ai/driver/install.ps1 | iex" if sys.platform == "win32"
                   else '/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"')
 
@@ -513,6 +547,10 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("agent", nargs="?")
     pm.add_argument("mode", nargs="?", help="ask, read-only, approve-all or default")
 
+    pl = sub.add_parser("plugins", help="add our other tools, like HeyRemote for your phone")
+    pl.add_argument("do", nargs="?", choices=["list", "add", "update", "open", "remove"], default="list")
+    pl.add_argument("name", nargs="?")
+
     cu = sub.add_parser("computer", help="let agents see and use your apps, each with a cursor of its own")
     cu.add_argument("what", nargs="?", choices=["on", "off", "cursors"], help="cursors shows what they look like")
     sub.add_parser("devices", help="list audio devices")
@@ -533,6 +571,7 @@ COMMANDS = {
     "tui": cmd_tui, "bubble": cmd_bubble, "web": cmd_web, "ask": cmd_ask, "say": cmd_say, "voices": cmd_voices,
     "models": cmd_models,
     "permissions": cmd_permissions,
+    "plugins": cmd_plugins,
     "computer": cmd_computer, "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
 }
 
