@@ -11,30 +11,46 @@ from typing import Any
 
 from heyagent import paths
 
-INSTALL_HINT = 'The bubble needs Qt. Install it with:  pip install "hey-agent[bubble]"'
+INSTALL_HINT = "The bubble needs Qt. Install it with:  pip install -U hey-agent"
 ALREADY_OPEN = "The bubble is already open. Right-click it to close it, or press Ctrl+B in the HeyAgent window."
 OPEN_S = 20.0  # the first start after an install is slow on Windows, where the virus scanner reads all of Qt
 CLOSE_S = 5.0
 
 
-def available() -> bool:
+def missing() -> str:
+    """What the bubble still needs, or nothing."""
     try:
         import PySide6.QtSvg  # noqa: F401
-    except Exception:
-        return False
-    return True
+    except ModuleNotFoundError:
+        return INSTALL_HINT
+    except Exception as e:  # it is there, but a part of the system it builds on isn't
+        hint = " On Debian or Ubuntu:  sudo apt install libegl1 libgl1 libxkbcommon0" if sys.platform == "linux" else ""
+        return f"The bubble can't start: {e}.{hint}"
+    return ""
+
+
+def available() -> bool:
+    return not missing()
+
+
+def _lock_file():  # noqa: ANN202
+    return paths.data_dir() / "bubble.lock"
 
 
 def _lock() -> Any:
     from PySide6.QtCore import QLockFile
 
-    lock = QLockFile(str(paths.data_dir() / "bubble.lock"))
+    lock = QLockFile(str(_lock_file()))
     lock.setStaleLockTime(0)  # held for as long as the bubble is open; Qt notices if it crashed
     return lock
 
 
 def is_open() -> bool:
     """Is a bubble on the screen already?"""
+    # The only way to find out is to take the lock. While a bubble is starting that could be the very
+    # moment it wants the lock itself, and then it left again, believing there was another one.
+    if not _lock_file().exists():
+        return False
     lock = _lock()
     if lock.tryLock(0):
         lock.unlock()
@@ -53,9 +69,13 @@ def close_requested() -> bool:
 
 def close(timeout: float = CLOSE_S) -> bool:
     """Close the bubble, whoever opened it. True once it is gone."""
-    _close_file().touch()
+
+    def gone() -> bool:
+        _close_file().touch()  # again and again: a bubble that has only just opened clears old requests first
+        return not is_open()
+
     try:
-        return _wait_for(lambda: not is_open(), timeout)
+        return _wait_for(gone, timeout)
     finally:
         _close_file().unlink(missing_ok=True)
 
@@ -76,7 +96,7 @@ def toggle(cfg_path: str | None = None) -> bool | None:
     """Open the bubble, or close it if it is open. Returns whether it is open now, or None if an
     earlier press is still being worked on. Takes a moment, so don't call it from a UI thread."""
     if not available():
-        raise RuntimeError(INSTALL_HINT)
+        raise RuntimeError(missing() or INSTALL_HINT)
     if not _toggling.acquire(blocking=False):
         return None
     try:
@@ -97,10 +117,18 @@ def toggle(cfg_path: str | None = None) -> bool | None:
 
 def run(cfg: dict[str, Any], cfg_path: str | None = None) -> int:
     if not available():
-        raise RuntimeError(INSTALL_HINT)
+        raise RuntimeError(missing() or INSTALL_HINT)
+    from PySide6.QtCore import qInstallMessageHandler
+    from PySide6.QtWidgets import QApplication
+
     from heyagent.bubble.window import run_bubble
     from heyagent.daemon import ensure_current
 
+    # Before the lock: without a screen Qt ends the program here, and whoever opened the bubble takes the
+    # lock as the sign that it is there. On Windows, Qt says why only to a debugger unless it is asked to.
+    before = qInstallMessageHandler(lambda _kind, _where, text: print(text, file=sys.stderr, flush=True))
+    app = QApplication.instance() or QApplication(sys.argv[:1])  # noqa: F841
+    qInstallMessageHandler(before)
     lock = _lock()
     # Not at once: is_open() in another process holds the lock for a blink while it looks.
     if not lock.tryLock(500) and lock.error() == lock.LockError.LockFailedError:
@@ -116,7 +144,7 @@ def run(cfg: dict[str, Any], cfg_path: str | None = None) -> int:
 def start_detached(cfg_path: str | None = None) -> subprocess.Popen:
     """Open the bubble without tying up this terminal."""
     if not available():
-        raise RuntimeError(INSTALL_HINT)
+        raise RuntimeError(missing() or INSTALL_HINT)
     args = [sys.executable, "-m", "heyagent"]
     if cfg_path:
         args += ["--config", cfg_path]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hey-agent"
-version = "1.2.0"
+version = "1.2.1"
 description = "Voice-first 'Jarvis' for your terminal: say 'Hey Claude', 'Hey Codex' or 'Hey Gemini' and talk to your AI agents."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,15 +25,20 @@ dependencies = [
   "sounddevice>=0.4.6",
   "textual>=3.0",
   "tomli>=2.0; python_version < '3.11'",
+  # Local, offline, free speech
+  "faster-whisper>=1.0",
+  "pyttsx3>=2.90",
+  # No wheels for newer Pythons yet, and none for new Pythons on Intel Macs. HeyAgent then speaks with the system voice.
+  "kokoro-onnx>=0.4; python_version < '3.14' or (python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64'))",
+  # The floating bubble. pynput gives it system-wide keys: Windows needs nothing extra for those, and on
+  # Linux it only installs with a C compiler, so there it stays in the `bubble` extra.
+  "PySide6-Essentials>=6.5; python_version < '3.16'",
+  "pynput>=1.7; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
-# Local, offline, free speech (default)
-local = [
-  "faster-whisper>=1.0",
-  "kokoro-onnx>=0.4",
-  "pyttsx3>=2.90",
-]
+# Part of every install since 1.2.1. Kept so that `hey-agent[local,bubble]` still works.
+local = []
 openwakeword = ["openwakeword>=0.6"]
 piper = ["piper-tts>=1.2"]
 # Cloud speech
@@ -41,10 +46,9 @@ openai = ["openai>=1.40"]
 elevenlabs = ["elevenlabs>=1.0"]
 # Talk to Claude directly through the API (no CLI needed)
 anthropic = ["anthropic>=0.70"]
-# Floating agent bubble (`heyagent bubble`). pynput gives system-wide keys on macOS / Linux;
-# Windows needs nothing extra for those.
-bubble = ["PySide6-Essentials>=6.5", "pynput>=1.7; sys_platform != 'win32'"]
-all = ["hey-agent[local,openwakeword,piper,openai,elevenlabs,anthropic,bubble]"]
+# System-wide keys for the bubble on Linux
+bubble = ["pynput>=1.7; sys_platform != 'win32'"]
+all = ["hey-agent[openwakeword,piper,openai,elevenlabs,anthropic,bubble]"]
 dev = ["pytest>=8"]
 
 [project.scripts]

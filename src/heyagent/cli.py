@@ -115,7 +115,7 @@ def cmd_bubble(args) -> int:
 
     cfg = config_mod.load(Path(args.config) if args.config else None)
     if not bubble.available():
-        raise RuntimeError(bubble.INSTALL_HINT)
+        raise RuntimeError(bubble.missing())
     if not args.no_start:
         from heyagent.daemon import ensure_current, running_version
 

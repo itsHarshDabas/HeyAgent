@@ -180,7 +180,7 @@ class OpenWakeWordDetector:
             import openwakeword
             from openwakeword.model import Model
         except ImportError as e:
-            raise RuntimeError("openWakeWord is not installed: pip install 'hey-agent[local]'") from e
+            raise RuntimeError("openWakeWord is not installed: pip install 'hey-agent[openwakeword]'") from e
         if not models:
             raise RuntimeError(
                 "wake.engine = 'openwakeword' needs [wake.openwakeword_models], e.g. { claude = 'hey_claude.onnx' }"

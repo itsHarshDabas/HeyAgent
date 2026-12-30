@@ -30,7 +30,7 @@ def decode(data_b64: str, sample_rate: int = 16000) -> np.ndarray:
         try:
             import av  # noqa: F401
         except ImportError:
-            raise ValueError("Phone audio needs faster-whisper or PyAV: pip install 'hey-agent[local]'") from None
+            raise ValueError("Phone audio needs faster-whisper or PyAV: pip install -U hey-agent") from None
         try:
             return _av(raw, sample_rate)
         except Exception as e:

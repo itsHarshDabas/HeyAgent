@@ -29,15 +29,17 @@
 You need Python 3.10+ and at least one agent CLI installed and logged in ([the list](#agents-it-works-with)).
 
 ```powershell
-pip install -U "hey-agent[local]"
+pip install -U hey-agent
 heyagent init      # writes a starter config you can tweak
 heyagent doctor    # checks your mic, speakers, speech models and agent CLIs
 heyagent           # starts HeyAgent in the background and opens the TUI
 ```
 
-The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. To try the latest unreleased code: `pip install -U "hey-agent[local] @ git+https://github.com/itsHarshDabas/HeyAgent"`.
+The package is `hey-agent` on PyPI; the command is `heyagent` (or `hey-agent`). There is also an npm launcher, `npx @itsharshdabas/hey-agent`, which runs the installed tool or tells you how to install it. To try the latest unreleased code: `pip install -U "hey-agent @ git+https://github.com/itsHarshDabas/HeyAgent"`.
 
-**Upgrading:** run the same `pip install -U "hey-agent[local]"`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
+**Upgrading:** run the same `pip install -U hey-agent`. HeyAgent keeps running in the background, so run `heyagent stop` once and then `heyagent` to load the new version. (Newer versions notice an old daemon and restart it for you.)
+
+The voices, speech recognition and the floating bubble all come with it, about 200 MB to download. The old `hey-agent[local,bubble]` still works and gives you the same.
 
 Then just say **"Hey Claude, what's in this folder?"**
 
@@ -244,7 +246,6 @@ A small round bubble that floats at the top of your screen, on top of every app,
 ![The floating bubble](https://raw.githubusercontent.com/itsHarshDabas/HeyAgent/main/docs/bubble.png)
 
 ```
-pip install -U "hey-agent[bubble]"
 heyagent bubble --detach
 ```
 
@@ -269,7 +270,7 @@ prev_agent_key = "ctrl+alt+shift+h"
 size = 60
 ```
 
-The keys need both Ctrl and Alt, so they don't fire while you type. Windows needs nothing extra for them; on macOS, allow your terminal (or Python) under Privacy & Security > Accessibility the first time. On Linux they need X11; on Wayland, scroll on the bubble instead. To open it at login on Windows, add a second startup shortcut with `pythonw -m heyagent bubble`.
+The keys need both Ctrl and Alt, so they don't fire while you type. Windows needs nothing extra for them; on macOS, allow your terminal (or Python) under Privacy & Security > Accessibility the first time. On Linux they need X11 and `pip install "hey-agent[bubble]"`; on Wayland, scroll on the bubble instead. To open it at login on Windows, add a second startup shortcut with `pythonw -m heyagent bubble`.
 
 ## The icon next to the clock (Windows)
 
@@ -579,7 +580,7 @@ src/heyagent/
 Development:
 
 ```bash
-pip install -e ".[local,dev]"
+pip install -e ".[dev]"
 pytest
 ```
 

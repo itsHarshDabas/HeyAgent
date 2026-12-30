@@ -529,8 +529,43 @@ def test_toggle_says_why_no_bubble_opened(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="didn't open. "):
         bubble.toggle()
     monkeypatch.setattr(bubble, "available", lambda: False)
-    with pytest.raises(RuntimeError, match="hey-agent\\[bubble\\]"):
+    with pytest.raises(RuntimeError, match="pip install -U hey-agent"):
         bubble.toggle()
+
+
+def test_looking_does_not_get_in_the_way_of_a_bubble_that_starts(tmp_path, monkeypatch):
+    bubble, _, _ = _bubble_process(tmp_path, monkeypatch)
+    monkeypatch.setattr(bubble, "_lock", lambda: pytest.fail("took the lock"))
+    assert not bubble.is_open()
+
+
+def test_a_bubble_that_just_opened_does_not_miss_the_request_to_close(tmp_path, monkeypatch):
+    bubble, _, _ = _bubble_process(tmp_path, monkeypatch)
+    looks = []
+
+    def is_open():
+        looks.append(bubble.close_requested())
+        bubble._close_file().unlink()  # what a bubble does when it opens
+        return len(looks) < 3
+
+    monkeypatch.setattr(bubble, "is_open", is_open)
+    assert bubble.close() and looks == [True] * 3 and not bubble.close_requested()
+
+
+def test_it_says_what_the_system_lacks(tmp_path, monkeypatch):
+    import builtins
+
+    from heyagent import bubble
+
+    real = builtins.__import__
+
+    def broken(name, *a, **kw):
+        if name.startswith("PySide6"):
+            raise ImportError("libEGL.so.1: cannot open shared object file")
+        return real(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", broken)
+    assert "libEGL.so.1" in bubble.missing() and not bubble.available()
 
 
 def test_closing_the_window_ends_the_bubble(tmp_path, monkeypatch):

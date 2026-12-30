@@ -25,7 +25,7 @@ for (const py of win ? ["py", "python"] : ["python3", "python"]) {
 
 console.error(
   "\nHeyAgent is a Python tool. Install it with:\n\n" +
-    '  pip install "hey-agent[local]"\n\n' +
+    '  pip install hey-agent\n\n' +
     "then run `heyagent`. Needs Python 3.10+.\n" +
     "More: https://github.com/itsHarshDabas/heyagent\n"
 );
