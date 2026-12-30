@@ -114,7 +114,18 @@ Pick what each agent may do. It counts from the next thing you say, the conversa
 |---|---|
 | **Ask for approval** | It asks you out loud before it changes files or runs commands |
 | **Read-only** | It looks at your files and changes nothing |
-| **Approve all** | It does everything without asking. Only use this in folders you're happy for it to change |
+| **Approve all** | It does everything without asking, except something big. Only use this in folders you're happy for it to change |
+
+**"Approve all" still asks before something big**: deleting files, sending or posting, paying, installing or removing
+programs, publishing or force pushing, and changing system settings. "I'm going to press "Create pull request". Yes or
+no?" Say "yes, always" to stop being asked about that kind for the rest of the call.
+
+- **On your screen** this works for every agent with [computer use](#computer-use-let-agents-see-and-use-your-apps).
+  HeyAgent looks at what the button is called, and the agent can say itself that a step is big.
+- **For commands and connected tools** it works for Claude Code. The other agents run every command without asking.
+- **It can't catch everything.** HeyAgent doesn't see what a script does inside, a button without a name, a button that
+  isn't in English, or that Enter sends a chat message, unless the agent says so. Use "Ask for approval" when it matters.
+
 
 | Where | How |
 |---|---|
@@ -515,14 +526,15 @@ draws). `color = "#ff8800"` under `[agents.claude]` gives an agent another color
 - **Looking is free, acting asks.** Screenshots and reading an app's text run without a question. Every click,
   keystroke or app launch is asked out loud first, for example "Codex wants to click "Save", type "hello" and
   press enter. Yes or no?" Say "yes, always" to stop being asked for that kind of action for the rest of the call.
-  With "Approve all" you are not asked, and with "Read-only" the agent can look and not touch.
+  With "Approve all" you are asked only before something big, and with "Read-only" the agent can look and not touch.
 - **Your mouse stays yours.** Agents act in the background: their clicks and typing go straight to the app, so your
   real pointer is left alone. A click on a point of the whole screen would move it, so HeyAgent refuses those and
   sends the agent to the window instead. The desktop with its icons counts as a window.
-- **Borrowing your mouse always asks.** Some apps don't take background input (web pages in Chrome or Edge, Electron
+- **Borrowing your mouse asks every time.** Some apps don't take background input (web pages in Chrome or Edge, Electron
   apps like VS Code, Slack or Discord, terminals, and windows covered by others). For those the agent has to borrow
-  your real mouse and keyboard for a moment. HeyAgent asks every time, also with "Approve all", and "yes, always"
-  never covers it. With `real_mouse = "never"` under `[computer_use]` it is refused without a question.
+  your real mouse and keyboard for a moment. HeyAgent asks every time, and "yes, always" never covers it.
+  Only "Approve all" does: the agent can then click and type in any open window, also after a sentence it misheard, and
+  you are asked only before [something big](#permissions). With `real_mouse = "never"` under `[computer_use]` it is refused in every mode.
 - Say "no" to refuse one action. Press `Ctrl+E` (end the call) to stop the agent right away; that also forgets every
   "yes, always".
 

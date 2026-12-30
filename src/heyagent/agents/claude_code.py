@@ -33,6 +33,8 @@ class ClaudeCodeAgent(CliAgent):
     takes_computer = True
     permission_flags = ("--permission-mode", "--permission-prompts", "--permission-prompt-tool")
     permission_switches = ("--dangerously-skip-permissions",)
+    permission_notes = {APPROVE_ALL: "Works without asking, and asks only before something big: deleting, sending, "
+                                     "paying, installing, publishing, system settings"}
     _warned_old = False
     _say_default = False
 
@@ -85,7 +87,7 @@ class ClaudeCodeAgent(CliAgent):
             args += ["--disallowedTools", ",".join(denied)]
         if self.permission == READ_ONLY:
             args += ["--settings", str(self.approval_settings_file(everything=True))]
-        elif self.asks:
+        elif self.asks or self.permission == APPROVE_ALL:
             args += ["--settings", str(self.approval_settings_file())]
         if self.computer_use:
             # The server asks you itself, so Claude Code doesn't have to. A file for each agent: the server knows
@@ -132,6 +134,8 @@ class ClaudeCodeAgent(CliAgent):
         }
         if self.permission == READ_ONLY:
             env["HEYAGENT_READ_ONLY"] = "1"
+        elif self.permission == APPROVE_ALL:
+            env["HEYAGENT_ONLY_BIG"] = "1"
         if self.computer_use:
             env[computer.GATED] = "1"
         server, name = self.local

@@ -17,7 +17,7 @@ import time
 import uuid
 from typing import IO, Any
 
-from heyagent import computer
+from heyagent import big, computer
 from heyagent.agents.activity import describe_tool
 from heyagent.permissions import READ_ONLY_REASON
 
@@ -89,7 +89,7 @@ def _output(decision: str, reason: str) -> dict[str, Any]:
 
 
 def ask_daemon(data: dict[str, Any], agent: str, timeout: float, summary: str | None = None,
-               tool_key: str | None = None, once: bool = False) -> dict[str, Any] | None:
+               tool_key: str | None = None, once: bool = False, big: bool = False) -> dict[str, Any] | None:
     from heyagent.control import ControlClient
 
     try:
@@ -107,6 +107,7 @@ def ask_daemon(data: dict[str, Any], agent: str, timeout: float, summary: str | 
         "summary": summary or describe_tool(tool, tool_input), "detail": str(detail)[:400],
         # once: ask every time; "yes, always" doesn't cover it (computer-use takeovers)
         "once": once, "timeout": timeout,
+        **({"big": True} if big else {}),  # the one thing it asks about with "Approve all"
     })
     deadline = time.monotonic() + timeout
     try:
@@ -155,6 +156,14 @@ def main(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
             stdout.flush()
         elif tool == "WebSearch":  # print mode would refuse it unasked
             stdout.write(json.dumps(_output("allow", "Searching changes nothing")))
+            stdout.flush()
+        return 0
+    if os.environ.get("HEYAGENT_ONLY_BIG"):  # "Approve all"
+        text = str((data.get("tool_input") or {}).get("command", ""))
+        found = big.command(text) if text and not tool.startswith("mcp__") else big.tool(tool)
+        if found:
+            stdout.write(json.dumps(ask_daemon(data, agent, timeout, summary=found[1], tool_key=f"big:{found[0]}", big=True)
+                                    or _output("deny", "HeyAgent isn't running, so nobody could ask the user.")))
             stdout.flush()
         return 0
     if computer.is_computer_tool(tool) and data.get("permission_mode") != "bypassPermissions":

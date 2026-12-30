@@ -170,6 +170,27 @@ def test_always_covers_clicks_but_never_a_takeover(engine_server, monkeypatch):
         assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 
+def test_the_question_before_something_big(engine_server, monkeypatch):
+    engine, bus, fake = engine_server
+    monkeypatch.setenv("HEYAGENT_AGENT", "claude")
+    monkeypatch.setenv("HEYAGENT_ONLY_BIG", "1")
+    for answer in ("no", "yes, always"):
+        t, out = _hook({"tool_name": "Bash", "tool_input": {"command": "gh pr create --fill"}})
+        assert _wait(lambda: engine._approvals)
+        assert _wait(lambda: any("I'm going to create a pull request. Yes or no?" in said for said, _ in fake.spoken))
+        engine._stt = _STT(answer)
+        engine._on_utterance(np.zeros(1600, np.float32))
+        t.join(timeout=5)
+        decision = json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"]
+        assert decision == ("deny" if answer == "no" else "allow")
+    t, out = _hook({"tool_name": "Bash", "tool_input": {"command": "gh issue create"}})  # the same kind
+    t.join(timeout=5)
+    assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "allow"
+    t, out = _hook({"tool_name": "Bash", "tool_input": {"command": "npm test"}})
+    t.join(timeout=5)
+    assert out.getvalue() == ""
+
+
 def test_hanging_up_stops_an_agent_that_drives_the_computer(engine_server):
     engine, bus, fake = engine_server
 
