@@ -486,6 +486,20 @@ def test_clicks_around_the_bubble_go_to_the_app_below(window, monkeypatch):
     assert calls == [True, False]
 
 
+def test_the_bubble_keeps_coming_back_on_top_but_not_over_its_menu(window, monkeypatch):
+    from heyagent.bubble import window as w
+
+    b, raised = window, []
+    monkeypatch.setattr(w, "stay_on_top", raised.append)
+    monkeypatch.setattr(w, "ON_TOP_S", -1)  # every frame
+    b.show()
+    b.run(0.3)
+    assert len(raised) >= 2 and raised[0] is b
+    b._menu_open, raised[:] = True, []
+    b.run(0.2)
+    assert not raised
+
+
 def test_a_step_is_titled_with_the_agent_that_takes_it():
     m = model(state="thinking", active="claude")
     m.apply({"type": "activity", "agent": "codex", "text": "Reading a.py"})

@@ -47,6 +47,7 @@ STRIP_STEP = 30
 HOVER_S = 0.35  # rest the mouse this long to open the bubble
 LEAVE_S = 0.35
 STILL_S = 6.0  # a mouse that is only parked there doesn't keep it open
+ON_TOP_S = 1.0  # how often the bubble puts itself above the other windows again
 ARM_S = 0.4  # a question that pops up under the mouse can't be answered by a click already on its way
 
 BUTTONS = {  # key: (label, icon, ink, fill)
@@ -213,6 +214,24 @@ def pass_clicks(widget: QWidget, through: bool) -> None:
     put(hwnd, exstyle, style | transparent if through else style & ~transparent)
 
 
+def stay_on_top(widget: QWidget) -> None:
+    """Windows: put this window above the others again, without giving it the focus.
+
+    "Always on top" is not a promise there. A later window that is also on top covers it, and a
+    full-screen app or a restart of the taskbar can take it away for good: the bubble was then still
+    running, but behind everything.
+    """
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    put = ctypes.windll.user32.SetWindowPos
+    put.argtypes = [ctypes.c_void_p, ctypes.c_void_p, *[ctypes.c_int] * 4, ctypes.c_uint]
+    topmost = ctypes.c_void_p(-1)
+    # Not its size, place or owner, don't activate it, don't ask it first.
+    put(int(widget.winId()), topmost, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200 | 0x0400)
+
+
 def clicked_since_last_asked() -> bool:
     """Windows: was a mouse button pressed anywhere, also in other apps?"""
     if sys.platform != "win32":
@@ -363,6 +382,7 @@ class Bubble(QWidget):
         # window that lets it through would never hear of it again.
         self._can_pass_clicks = self._ask_mouse and not os.environ.get("WAYLAND_DISPLAY")
         self._through = False
+        self._raised_at = 0.0
         self._menu: QMenu | None = None
         self._model_menu: QMenu | None = None  # inside it, filled when the list of models arrives
         self._plugin_menu: QMenu | None = None  # the same for plugins
@@ -590,6 +610,10 @@ class Bubble(QWidget):
         self._watch_mouse(now)
         if self._menu is not None and clicked_since_last_asked() and not self._on_menu():
             self._menu.close()  # Windows doesn't tell an app without the focus about clicks elsewhere
+
+        if now - self._raised_at > ON_TOP_S and not self._menu_open and self.isVisible():
+            self._raised_at = now
+            stay_on_top(self)  # not over its own menu
 
         pill = m.pill(self._hover, now)
         if pill is not None and pill.kind == "hover" and self._starting:
