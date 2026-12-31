@@ -151,7 +151,7 @@ More tools that work with HeyAgent, installed from inside it:
 | Plugin | What it does |
 |---|---|
 | **[HeyRemote](https://github.com/itsHarshDabas/HeyRemote)** | Your agents and your PC's scripts on your phone, encrypted, over your own Wi-Fi |
-| **HeyCrew** | A crew of agents that plans, builds and reviews, led from your phone. Coming soon |
+| **[HeyCrew](https://github.com/itsHarshDabas/heycrew)** | A crew of agents that plans, builds and reviews, led from your phone |
 
 | Where | How |
 |---|---|
@@ -160,7 +160,9 @@ More tools that work with HeyAgent, installed from inside it:
 | Bubble | Right-click, then **Add plugin** |
 | Command line | `heyagent plugins` lists them. `heyagent plugins add heyremote` installs one, `open`, `update` and `remove` do what they say |
 
-A plugin is installed into the same Python as HeyAgent, from PyPI. HeyAgent only installs what is on this list. On Windows, opening one gives it a window of its own; on macOS and Linux HeyAgent shows the command to run.
+HeyRemote is installed into the same Python as HeyAgent, from PyPI. HeyCrew is a program of its own: HeyAgent downloads it from its GitHub releases, checks it against the checksums there and keeps it in the `plugins` folder next to your config. There are downloads for Windows, Macs with Apple silicon and Linux on x64. The first time you open it, it asks which project its crew works in.
+
+HeyAgent only installs what is on this list. On Windows, opening one gives it a window of its own; on macOS and Linux HeyAgent shows the command to run.
 
 ## New session
 
