@@ -339,11 +339,55 @@ def cmd_permissions(args) -> int:
     return 0
 
 
-def cmd_plugins(args) -> int:
-    """Our other tools: what there is, and installing, opening or removing one."""
+def _set_up(plugin, start: list[str]) -> bool:
+    """Let a plugin add its agents to HeyAgent. It says itself what it changes, and asks."""
+    import subprocess
+    from pathlib import Path
+
+    from heyagent.control import daemon_running
+    from heyagent.daemon import start_background, stop_daemon
+    from heyagent.plugins import needs_setup
+
+    print(f"{plugin.label} works in one project of yours.")
+    while True:
+        # Dragging a folder into a terminal puts quotes around it.
+        typed = input("Which folder is it in? ").strip().strip("\"'")
+        if not typed:
+            return False
+        folder = Path(typed).expanduser()
+        if folder.is_dir():
+            break
+        print(f"There is no folder {folder}")
+    code = subprocess.call([*start, "setup", "--folder", str(folder.resolve())])
+    if code or needs_setup(plugin):
+        return False
+    if daemon_running():
+        if input("HeyAgent has to restart to know them. Restart it now? [Y/n] ").strip().lower() in ("n", "no"):
+            print("Then run `heyagent stop` and `heyagent start` later.")
+            return True
+        if not stop_daemon():
+            raise RuntimeError("HeyAgent did not stop. Run `heyagent stop`, then `heyagent start`")
+    start_background(None)
+    return True
+
+
+def _open_plugin(plugin) -> int:
     import subprocess
 
-    from heyagent.plugins import PLUGINS, Plugins, command, find
+    from heyagent.plugins import command, needs_setup
+
+    start = command(plugin)
+    if not start:
+        raise RuntimeError(f"{plugin.label} isn't installed yet")
+    if needs_setup(plugin) and not _set_up(plugin, start):
+        print(f"{plugin.label} isn't set up yet. Open it again when you're ready.")
+        return 1
+    return subprocess.call(start)  # right here: this is a terminal already
+
+
+def cmd_plugins(args) -> int:
+    """Our other tools: what there is, and installing, opening or removing one."""
+    from heyagent.plugins import PLUGINS, Plugins, find
 
     plugins = Plugins()
     if args.do == "list":
@@ -361,12 +405,18 @@ def cmd_plugins(args) -> int:
     if args.do == "remove":
         print(plugins.remove(plugin.id))
     elif args.do == "open":
-        start = command(plugin)
-        if not start:
-            raise RuntimeError(f"{plugin.label} isn't installed yet")
-        return subprocess.call(start)  # right here: this is a terminal already
+        if not args.window:
+            return _open_plugin(plugin)
+        code = 1  # in a window of its own, which closes with this: leave time to read what went wrong
+        try:
+            code = _open_plugin(plugin)
+        except (EOFError, OSError, RuntimeError, ValueError) as e:
+            print(f"Error: {e}")
+        if code:
+            input("Press Enter to close this window. ")
+        return code
     else:
-        if plugin.package:
+        if plugin.released:
             print(f"Installing {plugin.label}...", flush=True)
         print(plugins.install(plugin.id))
         print(f"Open it with `heyagent plugins open {plugin.id}`. {plugin.first}.")
@@ -552,6 +602,7 @@ def build_parser() -> argparse.ArgumentParser:
     pl = sub.add_parser("plugins", help="add our other tools, like HeyRemote for your phone")
     pl.add_argument("do", nargs="?", choices=["list", "add", "update", "open", "remove"], default="list")
     pl.add_argument("name", nargs="?")
+    pl.add_argument("--window", action="store_true", help=argparse.SUPPRESS)  # it was opened for this alone
 
     cu = sub.add_parser("computer", help="let agents see and use your apps, each with a cursor of its own")
     cu.add_argument("what", nargs="?", choices=["on", "off", "cursors"], help="cursors shows what they look like")

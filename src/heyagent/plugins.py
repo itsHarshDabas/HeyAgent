@@ -6,14 +6,23 @@ command) only names an entry, so nobody can have some other package installed th
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
+import io
+import os
+import platform
 import shutil
 import site
+import ssl
 import subprocess
 import sys
+import tarfile
 import threading
+import urllib.error
+import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -22,6 +31,8 @@ from heyagent import paths
 from heyagent.proc import NO_WINDOW
 
 TIMEOUT_S = 900.0  # a slow connection, not a hung one: pip gives up by itself
+QUIET_S = 30.0  # a download that says nothing for this long has stopped
+BIGGEST = 200_000_000  # bytes, of a download and of the program in it
 
 
 @dataclass(frozen=True)
@@ -29,10 +40,17 @@ class Plugin:
     id: str
     label: str
     about: str
-    package: str = ""  # on PyPI, also its module and its command. Empty: not released yet
+    package: str = ""  # on PyPI, also its module and its command
+    repo: str = ""  # or a program in the releases of this GitHub repository. Neither: not released yet
     first: str = ""  # what to do once it is open
     link: str = ""
     before_remove: tuple[tuple[str, ...], ...] = ()  # its own commands that clean up what it left running
+    adds: str = ""  # the agent that its `setup --folder` adds to HeyAgent. Opening it does that first
+    stays: str = ""  # what to say about what removing it leaves behind
+
+    @property
+    def released(self) -> bool:
+        return bool(self.package or self.repo)
 
 
 # To add a tool: add it here. Every screen shows what is in this list.
@@ -41,7 +59,10 @@ PLUGINS: tuple[Plugin, ...] = (
            package="heyremote", first="Press P to pair your phone",
            link="https://github.com/itsHarshDabas/HeyRemote#get-started",
            before_remove=(("startup", "off"), ("stop",))),
-    Plugin("heycrew", "HeyCrew", "A crew of agents that plans, builds and reviews, led from your phone"),
+    Plugin("heycrew", "HeyCrew", "A crew of agents that plans, builds and reviews, led from your phone",
+           repo="itsHarshDabas/heycrew", first="Type the code it shows into the HeyCrew app on your phone",
+           link="https://github.com/itsHarshDabas/heycrew#readme", adds="lead",
+           stays="The Lead and the Reviewer stay in HeyAgent until you take them out of its config.toml"),
 )
 
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
@@ -82,8 +103,112 @@ def _why(output: str) -> str:
     return (errors or lines or ["the installer said nothing"])[-1][:300]
 
 
+def _program(plugin: Plugin) -> Path:
+    """Where a downloaded one is, with its version in a file beside it."""
+    return paths.data_dir() / "plugins" / plugin.id / (plugin.id + (".exe" if sys.platform == "win32" else ""))
+
+
+def _archive(plugin: Plugin) -> str:
+    """What its download for this computer is called."""
+    machine = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    if sys.platform == "win32":  # Windows on ARM runs x64 programs too
+        return f"{plugin.id}-windows-x64.zip"
+    if sys.platform == "darwin" and machine == "arm64":
+        return f"{plugin.id}-macos-arm64.tar.gz"
+    if sys.platform.startswith("linux") and machine == "x64":
+        return f"{plugin.id}-linux-x64.tar.gz"
+    raise RuntimeError("There is no download for this kind of computer yet")
+
+
+def _fetch(url: str) -> tuple[str, bytes]:
+    """(the address it ended at, what is there)"""
+    trust = ssl.create_default_context()
+    try:
+        import certifi  # Python from python.org on a Mac comes without certificates
+
+        trust.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    request = urllib.request.Request(url, headers={"User-Agent": "heyagent"})
+    try:
+        with urllib.request.urlopen(request, timeout=QUIET_S, context=trust) as reply:
+            data = reply.read(BIGGEST + 1)
+            if len(data) > BIGGEST:
+                raise RuntimeError("The download is far too big")
+            return reply.geturl(), data
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"GitHub answered {e.code}. Try again later") from e
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLError):
+            raise RuntimeError(f"Can't trust the connection to GitHub: {e.reason}") from e
+        raise RuntimeError("No internet connection") from e
+    except TimeoutError as e:
+        raise RuntimeError("The download stopped halfway. Try again") from e
+
+
+def _unpack(archive: str, data: bytes, name: str) -> bytes:
+    """The one program in it. Nothing else in there is looked at, and no path of its own is used."""
+    if archive.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            with z.open(name) as f:
+                program = f.read(BIGGEST + 1)
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+            f = t.extractfile(name)
+            program = f.read(BIGGEST + 1) if f else b""
+    if not program or len(program) > BIGGEST:
+        raise RuntimeError("The download has no program in it")
+    return program
+
+
+def _download(plugin: Plugin) -> None:
+    """Get the newest release, check it against the release's own checksums, and put it in place."""
+    archive, to = _archive(plugin), _program(plugin)
+    releases = f"https://github.com/{plugin.repo}/releases"
+    newest = _fetch(f"{releases}/latest")[0].rpartition("/tag/")[2]
+    if not newest or "/" in newest:
+        raise RuntimeError("It has no release yet")
+    if to.exists() and version(plugin) == newest.lstrip("v"):
+        return
+    files = f"{releases}/download/{newest}"
+    sums = dict(reversed(line.split(maxsplit=1)) for line in _fetch(f"{files}/checksums.txt")[1].decode().splitlines()
+                if len(line.split(maxsplit=1)) == 2)
+    data = _fetch(f"{files}/{archive}")[1]
+    if hashlib.sha256(data).hexdigest() != sums.get(archive, "").lower():
+        raise RuntimeError("The download is damaged, so it wasn't installed. Try again")
+    try:
+        program = _unpack(archive, data, to.name)
+    except (KeyError, tarfile.TarError, zipfile.BadZipFile) as e:
+        raise RuntimeError("The download has no program in it") from e
+    to.parent.mkdir(parents=True, exist_ok=True)
+    new = to.with_name(to.name + ".new")
+    new.write_bytes(program)
+    new.chmod(0o755)
+    try:
+        os.replace(new, to)
+    except PermissionError as e:  # Windows, while it is open
+        new.unlink(missing_ok=True)
+        raise RuntimeError(f"Close {plugin.label} first, then try again") from e
+    to.with_name("version").write_text(newest.lstrip("v"), encoding="utf-8")
+
+
+def _delete(plugin: Plugin) -> None:
+    program = _program(plugin)
+    try:
+        program.unlink()
+    except PermissionError as e:
+        raise RuntimeError(f"Close {plugin.label} first, then try again") from e
+    shutil.rmtree(program.parent, ignore_errors=True)
+
+
 def version(plugin: Plugin) -> str:
     """The version next to HeyAgent, or nothing."""
+    if plugin.repo:
+        program = _program(plugin)
+        try:
+            return (program.with_name("version").read_text(encoding="utf-8").strip() or "?") if program.exists() else ""
+        except OSError:
+            return "?"
     if not plugin.package:
         return ""
     importlib.invalidate_caches()
@@ -100,9 +225,18 @@ def version(plugin: Plugin) -> str:
 def command(plugin: Plugin) -> list[str]:
     """How to start it. By module, because its command isn't on the PATH everywhere."""
     if version(plugin):
-        return [python(), "-m", plugin.package]
-    other = shutil.which(plugin.package) if plugin.package else None  # installed for another Python
+        return [str(_program(plugin))] if plugin.repo else [python(), "-m", plugin.package]
+    # Installed for another Python, or downloaded by hand.
+    other = shutil.which(plugin.package or plugin.id) if plugin.released else None
     return [other] if other else []
+
+
+def needs_setup(plugin: Plugin) -> bool:
+    """Whether the agent it works with is still missing in HeyAgent."""
+    from heyagent import config
+
+    path = paths.config_path()  # where its own setup looks, whatever --config says
+    return bool(plugin.adds) and plugin.adds not in (config._parse(path) if path.exists() else {}).get("agents", {})
 
 
 def find(name: str) -> Plugin:
@@ -130,7 +264,7 @@ class Plugins:
             typed = p.package if p.package and shutil.which(p.package) else f"heyagent plugins open {p.id}"
             out.append({
                 "id": p.id, "label": p.label, "about": p.about, "link": p.link, "version": here,
-                "state": self._busy.get(p.id) or ("soon" if not p.package else "installed" if start else "available"),
+                "state": self._busy.get(p.id) or ("soon" if not p.released else "installed" if start else "available"),
                 "ours": bool(here),  # installed next to HeyAgent, so it can be updated and removed from here
                 "command": typed if start else "", "first": p.first if start else "", "error": self._failed.get(p.id, ""),
             })
@@ -161,12 +295,14 @@ class Plugins:
     def install(self, name: str) -> str:
         """Install it, or bring it up to date. Takes a while. Returns what to tell the person."""
         p = find(name)
-        if not p.package:
+        if not p.released:
             raise RuntimeError(f"{p.label} isn't released yet")
         before = version(p)
         if not before and command(p):
-            raise RuntimeError(f"{p.label} is already installed, for another Python. Update it there")
-        self._change(p, "installing", lambda: self._installs([*_installer("install"), "--upgrade", p.package]))
+            where = f"in {command(p)[0]}" if p.repo else "for another Python"
+            raise RuntimeError(f"{p.label} is already installed, {where}. Update it there")
+        self._change(p, "installing", lambda: _download(p) if p.repo else self._installs(
+            [*_installer("install"), "--upgrade", p.package]))
         now = version(p)
         if before:
             return f"{p.label} is up to date ({now})." if now == before else f"{p.label} is now {now}."
@@ -183,11 +319,13 @@ class Plugins:
                     self._run([*command(p), *args])
                 except (OSError, subprocess.SubprocessError):
                     pass  # wasn't running, or can't say
+            if p.repo:
+                return _delete(p)
             ask = [] if _installer("uninstall")[0].endswith(("uv", "uv.exe")) else ["--yes"]
             self._installs([*_installer("uninstall"), *ask, p.package])
 
         self._change(p, "removing", work)
-        return f"{p.label} is removed."
+        return f"{p.label} is removed.{f' {p.stays}.' if p.stays else ''}"
 
     def open(self, name: str) -> str:
         """Open it in a terminal window of its own where that is possible, else say how."""
@@ -198,5 +336,7 @@ class Plugins:
         if sys.platform != "win32":
             typed = next(r["command"] for r in self.rows() if r["id"] == p.id)
             return f"Run `{typed}` in a terminal to open {p.label}."
+        if p.adds:  # may have a question first, so through `heyagent plugins open`
+            start = [python(), "-m", "heyagent", "plugins", "open", p.id, "--window"]
         subprocess.Popen(start, cwd=paths.data_dir(), creationflags=subprocess.CREATE_NEW_CONSOLE)
         return f"{p.label} is open in its own window.{f' {p.first}.' if p.first else ''}"
