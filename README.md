@@ -194,7 +194,7 @@ Nothing is on by default, and it only works while HeyAgent runs.
 | Urgent or private | Words like "urgent", "hospital", "OTP" or "money" ping you at once, and nothing is sent. This is a word list, so it can miss things |
 | After a break | If your PC slept or was off, it first catches up with what you answered yourself. Messages older than two hours only ping you |
 
-**How you hear about it:** as a notification from the icon next to the clock on Windows, on the web page, in your own "Message yourself" chat on WhatsApp, and on your phone through [HeyRemote](#use-it-from-your-phone), from the version after 0.2.0.
+**How you hear about it:** as a notification from the icon next to the clock on Windows, on the web page, in your own "Message yourself" chat on WhatsApp, and on your phone through [HeyRemote](#use-it-from-your-phone), from version 0.3.0.
 
 **What keeps it safe**
 
