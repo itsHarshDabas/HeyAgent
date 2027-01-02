@@ -39,8 +39,8 @@ def address() -> str | None:
     return f"http://127.0.0.1:{page['port']}/"
 
 
-def sign_in_link() -> str:
-    """A link that lets one browser in. It works once, within two minutes."""
+def sign_in_link(show: str = "") -> str:
+    """A link that lets one browser in. It works once, within two minutes. `show` opens a part of the page."""
     from heyagent.web.server import info
 
     where = address()
@@ -51,6 +51,7 @@ def sign_in_link() -> str:
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy can't reach this address
     try:
         with direct.open(request, timeout=5) as r:
-            return str(json.loads(r.read())["url"])
+            url = str(json.loads(r.read())["url"])
+            return url.replace("#", f"?show={show}#", 1) if show else url
     except (OSError, ValueError, KeyError) as e:
         raise RuntimeError(f"The web page at {where} doesn't answer: {e}") from e

@@ -53,6 +53,8 @@ class Tray:
         if ev.get("type") == "state":
             self.state = ev
             self.icon.refresh()
+        elif ev.get("type") == "notice":
+            self.icon.notify(str(ev.get("text") or ""), str(ev.get("title") or "HeyAgent"))
 
     # ------------------------------------------------------------- what it says
     def tip(self) -> str:
@@ -77,9 +79,16 @@ class Tray:
             *items,
             None,
             ("Mute microphone", lambda: self.engine.command({"cmd": "mute", "value": not muted}), muted),
+            *self._whatsapp(),
             None,
             ("Stop HeyAgent", lambda: self.engine.command({"cmd": "shutdown"}), False),
         ]
+
+    def _whatsapp(self) -> list[Item | None]:
+        plugin = getattr(self.engine, "whatsapp", None)
+        if plugin is None or not plugin.settings["on"]:
+            return []
+        return [("Stop WhatsApp replies", lambda: self.engine.command({"cmd": "whatsapp", "do": "off"}), False)]
 
     # ------------------------------------------------------------- what it does
     def _later(self, work: Callable[[], None]) -> Callable[[], None]:
@@ -169,11 +178,11 @@ class _WindowsIcon:
         if self.hwnd:
             self._user32.PostMessageW(self.hwnd, WM_REFRESH, 0, 0)
 
-    def notify(self, text: str) -> None:
+    def notify(self, text: str, title: str = "HeyAgent") -> None:
         """A Windows notification from the icon."""
         if self.hwnd:
             data = self._data(NIF_INFO)
-            data.szInfoTitle, data.szInfo, data.dwInfoFlags = "HeyAgent", text[:255], NIIF_WARNING
+            data.szInfoTitle, data.szInfo, data.dwInfoFlags = title[:63], text[:255], NIIF_WARNING
             self._shell32.Shell_NotifyIconW(NIM_MODIFY, self._ref(data))
 
     # ------------------------------------------------------------- its thread

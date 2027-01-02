@@ -152,6 +152,7 @@ More tools that work with HeyAgent, installed from inside it:
 |---|---|
 | **[HeyRemote](https://github.com/itsHarshDabas/HeyRemote)** | Your agents and your PC's scripts on your phone, encrypted, over your own Wi-Fi |
 | **[HeyCrew](https://github.com/itsHarshDabas/heycrew)** | A crew of agents that plans, builds and reviews, led from your phone |
+| **[WhatsApp auto-reply](#whatsapp-auto-reply)** | Tells people you're away when you haven't answered for ten minutes, and pings you |
 
 | Where | How |
 |---|---|
@@ -162,7 +163,46 @@ More tools that work with HeyAgent, installed from inside it:
 
 HeyRemote is installed into the same Python as HeyAgent, from PyPI. HeyCrew is a program of its own: HeyAgent downloads it from its GitHub releases, checks it against the checksums there and keeps it in the `plugins` folder next to your config. There are downloads for Windows, Macs with Apple silicon and Linux on x64. The first time you open it, it asks which project its crew works in.
 
+The WhatsApp auto-reply is a part of HeyAgent. Adding it only downloads the library that talks to WhatsApp.
+
 HeyAgent only installs what is on this list. On Windows, opening one gives it a window of its own; on macOS and Linux HeyAgent shows the command to run.
+
+## WhatsApp auto-reply
+
+When somebody writes to you on WhatsApp and you haven't answered for ten minutes, your assistant tells them that you're away, and you get a short summary. It never pretends to be you: "Hey, I'm Claude, Sam's assistant. Sam is away right now and will get back to you."
+
+> **Your number can get banned.** This links to WhatsApp the way WhatsApp Web does, through [neonize](https://pypi.org/project/neonize/), an unofficial library. WhatsApp's terms don't allow unofficial automation, and it can limit or ban a number for it. HeyAgent sends little, but that is no protection. Try it with a second number first, and don't use it with a number you can't afford to lose.
+
+**Set it up**
+
+1. Run `heyagent plugins add whatsapp`, or press `+` on the web page. It needs Python 3.11.5 or newer.
+2. Run `heyagent whatsapp`. The web page opens on its settings.
+3. Press **Connect**. On your phone, open WhatsApp, then **Linked devices**, then **Link a device**, and scan the code.
+4. Turn on **Reply to direct messages**, and the groups you want.
+5. It starts in **Dry run**: after ten minutes it writes a draft into the log and sends nothing. Read a few of those, then turn dry run off.
+
+Nothing is on by default, and it only works while HeyAgent runs.
+
+**What it does**
+
+| | |
+|---|---|
+| When | Ten minutes after the first message you haven't answered. Several messages get one reply. Writing back yourself, on your phone or PC, cancels it. Just reading doesn't |
+| Where | Direct messages, and groups you turn on. In groups only when you're tagged or quoted. Groups with a name like a class, college or course stay off |
+| How often | One reply per chat until you write there again. Somebody who then asks who is replying gets one more answer. At most 20 replies an hour in all |
+| Spam | Optional: a short "not interested" in your name, only to numbers that aren't in your contacts, that you never wrote to, and when the model is sure it's spam. When it isn't sure, you only get a ping |
+| Urgent or private | Words like "urgent", "hospital", "OTP" or "money" ping you at once, and nothing is sent. This is a word list, so it can miss things |
+| After a break | If your PC slept or was off, it first catches up with what you answered yourself. Messages older than two hours only ping you |
+
+**How you hear about it:** as a notification from the icon next to the clock on Windows, on the web page, in your own "Message yourself" chat on WhatsApp, and on your phone through [HeyRemote](#use-it-from-your-phone), from the version after 0.2.0.
+
+**What keeps it safe**
+
+- The model that writes has no tools, no files and no shell, and it runs only when a reply is due. Claude Code is started with an empty list of tools, and HeyAgent stops it if it reports any. The Claude API and local models get a request without tools. Agents that can't be run like this aren't offered.
+- Messages are passed on as data. Whatever one talks the model into, HeyAgent's own code then checks the reply and holds it back if it has a link, a number, a code or an address in it, promises something, or doesn't say that it's your assistant.
+- To stop everything: **Stop now** on the page, **Stop WhatsApp replies** in the menu of the icon next to the clock, or `heyagent whatsapp off`. It stays off until you connect again.
+
+**What is kept, and where:** the WhatsApp session, settings and log are in the `whatsapp` folder next to your config. Whoever has the session file can use your WhatsApp, so never share that folder. It has its own `.gitignore`. Messages that get a reply are sent to Anthropic, unless you pick a local model from Ollama or LM Studio. The log has the names, summaries and replies. To unlink, press **Unlink this computer**, or remove HeyAgent under **Linked devices** on your phone.
 
 ## New session
 
@@ -183,6 +223,7 @@ Start fresh when an agent should forget the conversation: `Ctrl+N` in the termin
 | `heyagent models claude opus` | Pick the model an agent runs on. Without the last word it lists them. See [Models](#models) |
 | `heyagent permissions claude read-only` | Pick what an agent may do. Without the last word it lists the modes. See [Permissions](#permissions) |
 | `heyagent plugins` | More tools for HeyAgent, like HeyRemote for your phone. `heyagent plugins add heyremote` installs one. See [Plugins](#plugins) |
+| `heyagent whatsapp` | Open the settings of the [WhatsApp auto-reply](#whatsapp-auto-reply). `heyagent whatsapp off` stops it at once, `heyagent whatsapp log` shows what it did |
 | `heyagent computer on` | Let agents see and use your apps, each with its own colored cursor (`off` stops it, `cursors` shows them). See [Computer use](#computer-use-let-agents-see-and-use-your-apps) |
 | `heyagent sessions` | Show each agent's session id; `sessions reset claude` starts fresh; `sessions set claude <id>` continues one you started in the terminal |
 | `heyagent devices` | List microphones and speakers |
@@ -321,6 +362,7 @@ This starts HeyAgent if needed and opens the page. There is nothing to install o
 | `V` | Pick a voice, and hear each one first |
 | `S` | Pick a model |
 | `+` | Add a [plugin](#plugins) |
+| `W` | [WhatsApp auto-reply](#whatsapp-auto-reply), if you added it |
 | `/` | Write a message |
 | `Y` / `A` / `N` | Allow, always, deny |
 | `?` | Everything you can say and press |
