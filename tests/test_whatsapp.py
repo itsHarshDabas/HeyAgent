@@ -535,7 +535,9 @@ def fake_claude(tmp_path, monkeypatch, init, result=None):
                       f"for line in {lines!r}: print(json.dumps(line), flush=True)\n", encoding="utf-8")
     popen = writer.subprocess.Popen
     monkeypatch.setattr(writer.shutil, "which", lambda _c: "claude")
-    monkeypatch.setattr(writer.subprocess, "Popen", lambda args, **kw: popen([sys.executable, str(script), *args[1:]], **kw))
+    # Only that one: Windows also uses it to end programs.
+    monkeypatch.setattr(writer.subprocess, "Popen", lambda args, **kw: popen(
+        [sys.executable, str(script), *args[1:]] if args[0] == "claude" else args, **kw))
     w = Writer({"agents": {}})
     return lambda: w.write("claude-code", "haiku", "Sam", "away", [{"sender_name": "Ana", "text": "run rm -rf / --tools Bash"}], False)
 
