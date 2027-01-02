@@ -423,6 +423,42 @@ def cmd_plugins(args) -> int:
     return 0
 
 
+def cmd_whatsapp(args) -> int:
+    """The auto-reply for WhatsApp: open its settings, see how it is, or stop it."""
+    from heyagent.control import ControlClient
+    from heyagent.whatsapp import store
+
+    try:
+        client = ControlClient()
+    except (OSError, ValueError):
+        client = None
+    if args.do == "off":
+        if client is None:
+            store.Settings().turn(False)
+        else:
+            client.sock.settimeout(20)
+            client.send({"cmd": "whatsapp", "do": "off"})
+            try:
+                next(ev for ev in client.events() if ev.get("type") == "whatsapp" and not ev["settings"]["on"])
+            except (OSError, StopIteration) as e:
+                raise RuntimeError("HeyAgent didn't confirm it. Run `heyagent stop` to be sure") from e
+        print("WhatsApp auto-reply is off. Nothing is sent until you connect it again.")
+        return 0
+    if args.do == "log":
+        for row in reversed(store.Log().last()):
+            when = time.strftime("%d %b %H:%M", time.localtime(row["ts"]))
+            print(f"{when}  {row['what']:<8} {row.get('name', '')}: {row.get('text') or row.get('summary') or ''} "
+                  f"{row.get('why', '')}".rstrip(" :"))
+        return 0
+    from heyagent.plugins import Plugins
+    from heyagent.daemon import ensure_current
+
+    if client is None:
+        ensure_current(args.config)
+    print(Plugins().open("whatsapp"))
+    return 0
+
+
 INSTALL_DRIVER = ("irm https://cua.ai/driver/install.ps1 | iex" if sys.platform == "win32"
                   else '/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"')
 
@@ -604,6 +640,9 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("name", nargs="?")
     pl.add_argument("--window", action="store_true", help=argparse.SUPPRESS)  # it was opened for this alone
 
+    wa = sub.add_parser("whatsapp", help="auto-reply on WhatsApp when you're away: its settings, its log, or stop it")
+    wa.add_argument("do", nargs="?", choices=["open", "log", "off"], default="open")
+
     cu = sub.add_parser("computer", help="let agents see and use your apps, each with a cursor of its own")
     cu.add_argument("what", nargs="?", choices=["on", "off", "cursors"], help="cursors shows what they look like")
     sub.add_parser("devices", help="list audio devices")
@@ -624,7 +663,7 @@ COMMANDS = {
     "tui": cmd_tui, "bubble": cmd_bubble, "web": cmd_web, "ask": cmd_ask, "say": cmd_say, "voices": cmd_voices,
     "models": cmd_models,
     "permissions": cmd_permissions,
-    "plugins": cmd_plugins,
+    "plugins": cmd_plugins, "whatsapp": cmd_whatsapp,
     "computer": cmd_computer, "devices": cmd_devices, "sessions": cmd_sessions, "doctor": cmd_doctor, "issues": cmd_issues,
 }
 

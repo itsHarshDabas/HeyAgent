@@ -34,6 +34,7 @@ from heyagent.speech.stt import STT, build_stt
 from heyagent.speech.tts import TTS, agent_voice, build_tts
 from heyagent.speech.vad import Segmenter, rms
 from heyagent.speech.wake import OpenWakeWordDetector, is_end_phrase, match_wake
+from heyagent.whatsapp.service import WhatsApp
 
 YES_WORDS = {"yes", "yeah", "yea", "ya", "yah", "yep", "yup", "yess", "aye", "sure", "ok", "okay", "okey", "k", "kk",
              "approve", "approved", "allow", "allowed", "accept", "fine", "alright", "affirmative", "correct",
@@ -158,6 +159,7 @@ class Engine:
         self._models: dict[str, tuple[float, list[Any]]] = {}  # agent -> when it was asked, its own models
         self._picking = threading.Lock()
         self.plugins = Plugins(changed=self._emit_plugins)
+        self.whatsapp = WhatsApp(self.bus, cfg)
         self._offered: dict[str, list[str]] = {}  # agent -> the agents its last question to you was about
 
         a = cfg["audio"]
@@ -296,6 +298,9 @@ class Engine:
     # --------------------------------------------------------------- commands
     def command(self, cmd: dict[str, Any]) -> None:
         """Thread-safe: queue a command for the engine loop."""
+        if cmd.get("cmd") == "whatsapp":  # its kill switch must not wait for what the voice loop is doing
+            threading.Thread(target=self.whatsapp.command, daemon=True, name="whatsapp-command", args=(cmd,)).start()
+            return
         self._commands.put(cmd)
 
     def _run_commands(self) -> None:
@@ -425,6 +430,8 @@ class Engine:
         if work is None:
             return
         try:
+            if cmd.get("id") == "whatsapp" and cmd.get("do") != "open":
+                self.whatsapp.kill()  # Windows can't change a program that runs
             note, failed = work(str(cmd.get("id") or "")), False
         except (OSError, RuntimeError, ValueError) as e:
             note, failed = str(e), True
@@ -1142,6 +1149,7 @@ class Engine:
         last_housekeeping = time.monotonic()
         if self.audio_enabled and self.cfg["general"].get("preload", True):
             threading.Thread(target=self._warm_up, daemon=True, name="warm-up").start()
+        self.whatsapp.start()
         try:
             while not self._stop.is_set():
                 self._run_commands()
@@ -1225,6 +1233,7 @@ class Engine:
                         self.bus.emit("user_quiet", transcribing=False)
                 self._tick_state()
         finally:
+            self.whatsapp.close()
             turn = self._turn_agent
             if turn is not None:
                 turn.cancel()  # nobody is left to read its answer or approve what it wants to do

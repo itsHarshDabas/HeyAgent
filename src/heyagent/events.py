@@ -12,7 +12,7 @@ Event = dict[str, Any]
 # Only meaningful the moment they happen. Keeping them in the history pushed the conversation out of
 # it: after one long streamed reply, a window that opened later showed an empty chat.
 MOMENTARY = {"level", "partial", "snapshot", "speaking", "hearing", "user_speaking", "user_quiet", "models",
-             "plugins", "whose_call"}
+             "plugins", "whose_call", "whatsapp", "notice"}
 
 
 class EventBus:

@@ -29,8 +29,8 @@ class FakeIcon:
     def refresh(self):
         self.tips.append(self.tip())
 
-    def notify(self, text):
-        self.notes.append(text)
+    def notify(self, text, title="HeyAgent"):
+        self.notes.append(text if title == "HeyAgent" else f"{title}: {text}")
 
     def close(self):
         self.closed = True
@@ -82,6 +82,16 @@ def test_a_problem_is_shown_as_a_notification(shown, monkeypatch):
     pick(shown, "Open in browser")
     until(lambda: shown.icon.notes)
     assert shown.icon.notes == ["no page"]
+
+
+def test_notices_are_notifications_and_whatsapp_can_be_stopped(shown):
+    shown.bus.emit("notice", id=1, kind="urgent", title="Ana needs you now", text="call me")
+    assert shown.icon.notes == ["Ana needs you now: call me"]
+    names = lambda: [i[0] for i in shown.menu() if i]  # noqa: E731
+    assert "Stop WhatsApp replies" not in names()
+    shown.engine.whatsapp = SimpleNamespace(settings={"on": True})
+    pick(shown, "Stop WhatsApp replies")
+    assert shown.engine.commands == [{"cmd": "whatsapp", "do": "off"}]
 
 
 def test_the_bubbles_own_reason_is_shown(shown, monkeypatch):

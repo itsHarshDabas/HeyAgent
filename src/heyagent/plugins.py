@@ -22,6 +22,7 @@ import tarfile
 import threading
 import urllib.error
 import urllib.request
+import webbrowser
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +47,9 @@ class Plugin:
     link: str = ""
     before_remove: tuple[tuple[str, ...], ...] = ()  # its own commands that clean up what it left running
     adds: str = ""  # the agent that its `setup --folder` adds to HeyAgent. Opening it does that first
+    inside: bool = False  # a part of HeyAgent that only needs `package`, a library. It has a page of its own
+    pin: str = ""  # the one version of `package` it was tried with
+    python: tuple[int, ...] = ()  # the oldest Python that `package` runs on
     stays: str = ""  # what to say about what removing it leaves behind
 
     @property
@@ -63,6 +67,10 @@ PLUGINS: tuple[Plugin, ...] = (
            repo="itsHarshDabas/heycrew", first="Type the code it shows into the HeyCrew app on your phone",
            link="https://github.com/itsHarshDabas/heycrew#readme", adds="lead",
            stays="The Lead and the Reviewer stay in HeyAgent until you take them out of its config.toml"),
+    Plugin("whatsapp", "WhatsApp auto-reply", "Tells people you're away when you haven't answered, and pings you",
+           package="neonize", inside=True, pin="0.15.0", python=(3, 11, 5), first="Scan the code with WhatsApp on your phone",
+           link="https://github.com/itsHarshDabas/heyagent#whatsapp-auto-reply", before_remove=(("off",),),
+           stays="Its settings and log stay in HeyAgent's whatsapp folder"),
 )
 
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
@@ -224,6 +232,8 @@ def version(plugin: Plugin) -> str:
 
 def command(plugin: Plugin) -> list[str]:
     """How to start it. By module, because its command isn't on the PATH everywhere."""
+    if plugin.inside:
+        return [python(), "-m", "heyagent", plugin.id] if version(plugin) else []
     if version(plugin):
         return [str(_program(plugin))] if plugin.repo else [python(), "-m", plugin.package]
     # Installed for another Python, or downloaded by hand.
@@ -261,10 +271,11 @@ class Plugins:
         out = []
         for p in PLUGINS:
             here, start = version(p), command(p)
-            typed = p.package if p.package and shutil.which(p.package) else f"heyagent plugins open {p.id}"
+            typed = p.package if p.package and not p.inside and shutil.which(p.package) else f"heyagent plugins open {p.id}"
             out.append({
                 "id": p.id, "label": p.label, "about": p.about, "link": p.link, "version": here,
                 "state": self._busy.get(p.id) or ("soon" if not p.released else "installed" if start else "available"),
+                "inside": p.inside,
                 "ours": bool(here),  # installed next to HeyAgent, so it can be updated and removed from here
                 "command": typed if start else "", "first": p.first if start else "", "error": self._failed.get(p.id, ""),
             })
@@ -297,12 +308,14 @@ class Plugins:
         p = find(name)
         if not p.released:
             raise RuntimeError(f"{p.label} isn't released yet")
+        if sys.version_info[:3] < p.python:
+            raise RuntimeError(f"{p.label} needs Python {'.'.join(map(str, p.python))} or newer")
         before = version(p)
         if not before and command(p):
             where = f"in {command(p)[0]}" if p.repo else "for another Python"
             raise RuntimeError(f"{p.label} is already installed, {where}. Update it there")
         self._change(p, "installing", lambda: _download(p) if p.repo else self._installs(
-            [*_installer("install"), "--upgrade", p.package]))
+            [*_installer("install"), "--upgrade", p.package + (f"=={p.pin}" if p.pin else "")]))
         now = version(p)
         if before:
             return f"{p.label} is up to date ({now})." if now == before else f"{p.label} is now {now}."
@@ -333,6 +346,11 @@ class Plugins:
         start = command(p)
         if not start:
             raise RuntimeError(f"{p.label} isn't installed yet")
+        if p.inside:
+            from heyagent import web
+
+            webbrowser.open(web.sign_in_link(p.id))
+            return f"{p.label} is open in your browser."
         if sys.platform != "win32":
             typed = next(r["command"] for r in self.rows() if r["id"] == p.id)
             return f"Run `{typed}` in a terminal to open {p.label}."

@@ -4,6 +4,7 @@ import { Bubble } from "/bubble.js";
 import { Chat, chip, el, icon } from "/chat.js";
 import { Link } from "/link.js";
 import { asRequest, Call, modelGroups, now, pluginRow, voiceName, wakePhrase } from "/model.js";
+import { WhatsAppPanel } from "/whatsapp.js";
 
 const $ = (id) => document.getElementById(id);
 const ARMED_AFTER_S = 0.7; // a question that pops up while you press keys doesn't take them at once
@@ -16,6 +17,8 @@ const chat = new Chat($("log"), $("jump"), (name) => call.agent(name), (idea) =>
   fit();
 });
 let version = "";
+const show = new URLSearchParams(location.search).get("show"); // `heyagent whatsapp` opens the page on its settings
+if (show) history.replaceState(null, "", location.pathname + location.hash);
 
 // ------------------------------------------------------------------ link
 const link = new Link({
@@ -26,12 +29,15 @@ const link = new Link({
     call.connect(hello);
     $("locked").hidden = true;
     showAgents();
+    whatsapp.ask();
   },
   event(ev) {
     call.apply(ev);
     if (ev.type === "level") return;
     if (ev.type === "models") return showModels(ev);
     if (ev.type === "plugins") return showPlugins(ev);
+    if (ev.type === "whatsapp") return whatsapp.show(ev);
+    if (ev.type === "notice") return toast(`${ev.title}. ${ev.text}`);
     chat.apply(ev);
     if (ev.type === "sleep" && !ev.replay) bubble.pop();
     if (ev.type === "snapshot" || ev.type === "state") showAgents();
@@ -55,6 +61,8 @@ async function send(...commands) {
   if (!ok) toast("HeyAgent isn't running, so that didn't reach it.");
   return ok;
 }
+
+const whatsapp = new WhatsAppPanel((command) => send({ cmd: "whatsapp", ...command }), show === "whatsapp");
 
 // ------------------------------------------------------------------ small things
 /** Change text only when it is different, so screen readers and the layout are left in peace. */
@@ -460,7 +468,11 @@ function showPlugins(ev) {
         const b = el("button", { type: "button", className: main ? "solid" : "quiet", textContent: label });
         b.dataset.act = `${act} ${p.id}`;
         b.setAttribute("aria-label", `${label} ${p.label}`);
-        b.onclick = () => send({ cmd: "plugin", do: act, id: p.id });
+        b.onclick = () => {
+          if (!p.inside || act !== "open") return send({ cmd: "plugin", do: act, id: p.id });
+          $("plugins").close();
+          whatsapp.open();
+        };
         return b;
       });
       const words = el("div", {}, el("b", { textContent: p.label }), el("em", { textContent: status }), el("p", { textContent: p.about }));
@@ -491,6 +503,7 @@ const KEYS = [
   ["P", "change what it may do"],
   ["V", "pick a voice"],
   ["+", "add a plugin"],
+  ["W", "WhatsApp auto-reply, if you added it"],
   ["/", "write a message"],
   ["Y  A  N", "allow, always, deny"],
 ];
@@ -547,6 +560,7 @@ addEventListener("keydown", (e) => {
   else if (key === "s") openModels();
   else if (key === "p") openPermissions();
   else if (key === "+") openPlugins();
+  else if (key === "w") $("open-whatsapp").hidden || whatsapp.open();
   else if (key === "/") box.focus();
   else if (key === "?") openHelp();
   else if (/^[1-9]$/.test(key)) call.agents[key - 1] && pick(call.agents[key - 1].name);

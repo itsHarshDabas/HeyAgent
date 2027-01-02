@@ -23,6 +23,7 @@
     <h1><img src="/favicon.svg" alt="" width="30" height="30"><span>HeyAgent</span></h1>
     <div id="agents" role="group" aria-label="Agents"></div>
     <div id="more">
+      <button class="plain" id="open-whatsapp" aria-label="WhatsApp auto-reply" title="WhatsApp auto-reply (W)" hidden><svg><use href="#i-reply"/></svg></button>
       <button class="plain" id="open-plugins" aria-label="Add a plugin" title="Add a plugin (+)"><svg><use href="#i-plugin"/></svg></button>
       <button class="plain" id="open-help" aria-label="Help" title="Help (?)"><svg><use href="#i-help"/></svg></button>
     </div>
@@ -114,6 +115,43 @@
     </header>
     <ul id="plugin-list"></ul>
     <p id="plugin-note" role="status"></p>
+  </form>
+</dialog>
+
+<dialog id="whatsapp" aria-labelledby="whatsapp-title">
+  <form method="dialog">
+    <header>
+      <h2 id="whatsapp-title">WhatsApp auto-reply</h2>
+      <button class="plain" value="close" aria-label="Close" formnovalidate><svg><use href="#i-cross"/></svg></button>
+    </header>
+    <div id="wa-state">
+      <p role="status"><b id="wa-now"></b> <span id="wa-about"></span></p>
+      <button type="button" class="solid" id="wa-on">Connect</button>
+      <button type="button" class="stop" id="wa-off"><svg><use href="#i-power"/></svg>Stop now</button>
+    </div>
+    <div id="wa-body">
+      <p id="wa-risk">This links to WhatsApp the way WhatsApp Web does, but it isn't an official app. WhatsApp can limit or ban numbers that are automated like this. Try it with a second number first.</p>
+      <div id="wa-qr" hidden>
+        <svg role="img" aria-label="QR code to link your phone"></svg>
+        <ol><li>Open WhatsApp on your phone</li><li>Go to Settings, then Linked devices</li><li>Tap Link a device and point the phone here</li></ol>
+      </div>
+      <section aria-labelledby="wa-h-what"><h3 id="wa-h-what">What it does</h3><div id="wa-switches"></div></section>
+      <section aria-labelledby="wa-h-how"><h3 id="wa-h-how">How it replies</h3>
+        <div class="fields">
+          <label>Your name <input id="wa-name" type="text" maxlength="40" autocomplete="off"></label>
+          <label>Wait, in minutes <input id="wa-wait" type="number" min="1" max="720"></label>
+          <label>Too old after, in hours <input id="wa-stale" type="number" min="1" max="48"></label>
+          <label>Written by <select id="wa-model"></select></label>
+        </div>
+        <p class="hint" id="wa-model-note"></p>
+      </section>
+      <section aria-labelledby="wa-h-waiting" id="wa-waiting-box"><h3 id="wa-h-waiting">Waiting for you</h3><ul id="wa-waiting"></ul></section>
+      <section aria-labelledby="wa-h-chats"><h3 id="wa-h-chats">Chats</h3><ul id="wa-chats"></ul></section>
+      <section aria-labelledby="wa-h-groups"><h3 id="wa-h-groups">Groups</h3><p class="hint">It only replies in groups you turn on, and only when you're tagged or quoted.</p><ul id="wa-groups"></ul></section>
+      <section aria-labelledby="wa-h-log"><h3 id="wa-h-log">Log</h3><ul id="wa-log"></ul></section>
+      <button type="button" class="quiet" id="wa-unlink">Unlink this computer</button>
+    </div>
+    <p id="wa-note" role="alert"></p>
   </form>
 </dialog>
 

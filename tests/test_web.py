@@ -302,6 +302,12 @@ def test_heyagent_web_opens_a_signed_in_page(daemon, monkeypatch, capsys):
     assert code not in capsys.readouterr().out
 
 
+def test_a_link_can_open_the_whatsapp_settings(daemon):
+    url = web.sign_in_link("whatsapp")
+    address, _, code = url.partition("#")
+    assert address == f"{daemon.url}?show=whatsapp" and daemon.redeem(code)
+
+
 def test_heyagent_web_prints_the_link_without_a_browser(daemon, monkeypatch, capsys):
     monkeypatch.setattr("webbrowser.open", lambda url: False)
     assert cli.main(["web", "--no-start"]) == 0
@@ -343,7 +349,7 @@ def test_the_page_has_every_icon_it_uses():
     used = set(re.findall(r'href="#i-([\w-]+)"', page))
     model = (STATIC / "model.js").read_text(encoding="utf-8")
     used |= set(re.findall(r'icon: "([\w-]+)"', model))
-    for name in ("app.js", "chat.js"):
+    for name in ("app.js", "chat.js", "whatsapp.js"):
         text = (STATIC / name).read_text(encoding="utf-8")
         used |= set(re.findall(r'\bicon\("([\w-]+)"\)', text)) | set(re.findall(r'\buse\([^,]+, "([\w-]+)"\)', text))
     assert {"mic", "hangup", "claude", "codex", "send"} <= used

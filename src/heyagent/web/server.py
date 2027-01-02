@@ -49,6 +49,7 @@ FILES = {
     "/bubble.js": ("bubble.js", "text/javascript; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/link.js": ("link.js", "text/javascript; charset=utf-8"),
+    "/whatsapp.js": ("whatsapp.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
@@ -101,6 +102,12 @@ PAGE_ICONS = {
     # A plug.
     "plugin": '<path d="M9 3.5v4.7M15 3.5v4.7M6.2 8.2h11.6v3a5.8 5.8 0 0 1-11.6 0zM12 17v3.8" fill="none" '
               'stroke="{ink}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    # A speech bubble with a clock in it: answers after a while.
+    "reply": '<path d="M12 3.8a8.2 8.2 0 1 1-3.9 15.4L4 20.2l1-4A8.2 8.2 0 0 1 12 3.8z" fill="none" stroke="{ink}" '
+             'stroke-width="2.2" stroke-linejoin="round"/><path d="M12 8v4.2l2.7 1.7" fill="none" stroke="{ink}" '
+             'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    "lock": '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2.4" fill="none" stroke="{ink}" stroke-width="2.2"/>'
+            '<path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="{ink}" stroke-width="2.2"/>',
     "agent": '<circle cx="12" cy="12" r="5" fill="{ink}"/>',
 }
 
